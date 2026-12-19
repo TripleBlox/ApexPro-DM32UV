@@ -47,6 +47,9 @@ typedef enum {
 	SCR_SATELLITE_TEXT,		// one 69-character TLE line
 	SCR_SIG_CHAIN,			// Settings > Signaling tones: one event's five steps (arg = sig_event_t)
 	SCR_ROOMS, SCR_ROOM_LIST,	// Rooms (CONFIG_YSF, ui_rooms.c): the node and room; a page of rooms
+	SCR_DATETIME,			// V2.1f Settings > My Radio > Date and Time
+	SCR_IDIOT_SET,			// V2.5a Settings > Key lock > Idiot-proof settings
+	SCR_SET_PICK,			// V2.9b Large text drill-down option picker
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif

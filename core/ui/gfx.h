@@ -90,6 +90,7 @@ void gfx_round_fill(int x, int y, int w, int h, color_t c);	// corners cut by on
 
 // Text with its top-left corner at x, y. Returns the x after the last glyph
 int gfx_text(const font_t *f, int x, int y, const char *s, color_t fg);
+int gfx_text_italic(const font_t *f, int x, int y, const char *s, color_t fg);
 // The same with each glyph cell filled with bg first
 int gfx_text_bg(const font_t *f, int x, int y, const char *s, color_t fg, color_t bg);
 int gfx_text_width(const font_t *f, const char *s);

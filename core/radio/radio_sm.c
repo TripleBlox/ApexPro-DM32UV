@@ -8,6 +8,7 @@
 #include "board.h"
 #include "radio/voice_gain.h"
 #include "radio/radio_sm.h"
+#include "hal_time.h"
 #include "radio/tones.h"
 #include "settings/settings.h"
 #include "config.h"
@@ -744,13 +745,21 @@ static bool ptt_line_stuck(void)
 // A deny flashes red, green, ... once: a radio without a screen has no other way to say PTT was refused. While the
 // radio waits for a repeater to wake, red shows each wake-up burst going out, not the whole wait, which is mostly
 // listening
+static bool call_alert_led;
+
+void radio_set_call_alert_led(bool active)
+{
+	call_alert_led = active;
+}
+
 static void led_signals(radio_sm_t *sm, bool *red, bool *green)
 {
 	uint32_t now = sm->led_now;
 	bool timed = false;
 	if (ptt_line_stuck()) {
-		*red = ((now / RADIO_LED_STUCK_STEP_MS) & 1u) == 0;	// until the power cycle that releases it
-		*green = !*red;
+		// V2.7: Critical error (stuck PTT): blinking red at rate X (80 ms)
+		*red = ((now / 80u) & 1u) == 0;
+		*green = false;
 		sm->led_timed = true;
 		return;
 	}
@@ -776,14 +785,56 @@ static void led_signals(radio_sm_t *sm, bool *red, bool *green)
 		timed = sm->wake_led;
 	}
 #endif
-#if CONFIG_SCAN
-	// Dual watch is a way of listening, not a scan: it runs for as long as the radio is on
-	if ((board.caps & CAP_LED_SCAN_FLASH) != 0 && !*red && !*green &&
-	    (sm->scan.kind == SCAN_ZONE || sm->scan.kind == SCAN_VFO)) {
-		*green = (now / RADIO_LED_SCAN_STEP_MS & 1u) == 0;
-		timed = true;
+	bool batt_low = sm->view.battery == BATT_LOW || sm->view.battery == BATT_CRITICAL;
+	bool em_active = false;
+#if CONFIG_DMR_EMERGENCY
+	{
+		dmr_emergency_alert_t ea;
+		em_active = dmr_emergency_in_progress() || dmr_emergency_alert(&ea);
 	}
 #endif
+	bool rx_secure = false;
+	bool rx_private = false;
+#if CONFIG_DMR
+	if (sm->view.ch.mode == RADIO_MODE_DMR && sm->view.dmr.state == RDMR_RX) {
+		rx_secure = sm->view.dmr.privacy;
+		rx_private = !sm->view.dmr.call.group;
+	}
+#endif
+	if (*red) {
+		// V2.7 TX: solid red, or blinking red at rate X (80 ms) on low battery
+		if (batt_low && sm->ptt) {
+			*red = ((now / 80u) & 1u) == 0;
+			timed = true;
+		}
+		*green = false;
+	} else if (*green) {
+		// V2.7 RX (overrides emergency idle): private=blink green 1/2 X, secure=blink yellow 1/2 X, else solid yellow
+		if (rx_private) {
+			*red = false;
+			*green = ((now / 160u) & 1u) == 0;
+			timed = true;
+		} else if (rx_secure) {
+			bool on = ((now / 160u) & 1u) == 0;
+			*red = on;
+			*green = on;
+			timed = true;
+		} else {
+			*red = true;
+			*green = true;
+		}
+	} else if (em_active) {
+		// V2.10a Emergency idle: half speed (160 ms flash, 160 ms off, 160 ms flash, 320 ms pause)
+		uint32_t step = (now / 160u) % 6u;
+		*red = (step == 0u || step == 2u);
+		*green = false;
+		timed = true;
+	} else if (call_alert_led) {
+		// V2.10a Call Alert received: blink green once per second until dismissed
+		*red = false;
+		*green = ((now / 500u) & 1u) == 0;
+		timed = true;
+	}
 	sm->led_timed = timed;
 }
 
@@ -1652,7 +1703,8 @@ static bool bcl_busy(const radio_sm_t *sm)
 	if (sm->set.bcl == RADIO_BCL_CARRIER) {
 		return carrier;
 	}
-	return carrier && tone_needed(sm) && !sm->view.tone_ok;
+	// V2.12 ToneSq: block when carrier + matching CTCSS/DCS signal is detected
+	return carrier && (!tone_needed(sm) || sm->view.tone_ok);
 }
 
 #if CONFIG_SFR
@@ -1962,9 +2014,10 @@ static uint8_t hang_s(uint16_t ms, uint8_t dflt)
 // The talk permit before keying (CAP_BEEP_NOT_ON_AIR): the hold's minimum covers the beep's start (beep_busy is true
 // from beep_play on); the hold lasts while the beep plays or its audio is still in the board's buffers, so none of it
 // is left to reach the modulator
-#define PERMIT_HOLD_MIN_MS	40u
+#define PERMIT_HOLD_MIN_MS	20u
 // Longest our DMR end tone waits for the audio path to open after the transmission (the engine's last burst)
 #define DMR_END_WAIT_MS		400u
+
 
 // Whether the DMR talk permit sounds on the speaker: the radio's own tone when the setting is the default (and the
 // talk permit is on), else the start of transmission tone's sequence when it is set to sound there
@@ -2735,7 +2788,7 @@ static void dmr_follow(radio_sm_t *sm, uint32_t now_ms)
 			changed(sm);
 		}
 	}
-	if (sm->view.state == RS_TX) {
+	if (sm->view.state == RS_TX && sm->view.dmr.state == RDMR_TX) {
 		tx_timer(sm, now_ms);
 	}
 	outputs(sm);
@@ -2757,6 +2810,11 @@ static void dmr_follow(radio_sm_t *sm, uint32_t now_ms)
 	}
 	uint8_t st = sm->view.dmr.state;
 	if (st != sm->dmr_prev_state) {
+		if (st == RDMR_TX) {
+			// V2.20: Start TX timer when mic officially opens (after Talk Permit & DMR header)
+			sm->tx_start_ms = now_ms;
+			sm->view.tx_elapsed_ms = 0;
+		}
 		if (!sm->view.ch.no_beep) {
 			if (st == RDMR_TX && !early) {
 				permit_play(sm, BEEP_TX_PERMIT);
@@ -3099,6 +3157,11 @@ static bool data_send(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
 	data_tx.list = bursts;
 	data_tx.count = count;
 	data_tx.next = 0;
+	// Hold off emergency CSBK TX while the 4-tone emergency alert plays so tones 2->3 never gap
+	if (strcmp(dmrDataServiceTxStartingName(), "emergency") == 0 && beep_busy()) {
+		data_tx.list = NULL;
+		return false;
+	}
 	dmr_data_source_t src = { .next = data_next, .done = data_done, .ctx = sm,
 				  .count = (uint8_t)(count > 255 ? 255 : count), .tag = dmrDataServiceTxStartingName() };
 	if (!dmr_call_data_tx(&src)) {
@@ -3125,7 +3188,15 @@ static bool data_t3_start(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
 #if CONFIG_DMR_EMERGENCY
 	// The emergency alarm CSBK: on a trunked system it is the status service, status 126 (361-4 6.6.6.3.1), sent once
 	// (the TSCC acknowledges it; the module's repeats are for a channel nobody acknowledges on)
+	static uint8_t em_burst_count;
+	if (!dmr_emergency_in_progress())
+		em_burst_count = 0;
 	if (strcmp(dmrDataServiceTxStartingName(), "emergency") == 0) {
+		if (em_burst_count > 0) {
+			static const beep_seg_t em_repeat[] = { { 910, 500 } };
+			beep_play_custom(em_repeat, 1, beep_level_now(sm), beep_shared_now());
+		}
+		em_burst_count++;
 		uint32_t id;
 		bool priv;
 		dmr_emergency_target(&id, &priv);
@@ -3478,20 +3549,80 @@ static void emergency_tick(radio_sm_t *sm, uint32_t now_ms)
 		c.can_transmit = t3m.state == T3_CAMPED || t3_ms_can_talk(&t3m);	// the hot mic lasts into the granted call
 	}
 #endif
+	static bool em_tx_active;
+	static bool em_tx_tone_played;
+	static uint32_t em_tone_done_ms;
+	static bool em_rx_tone_playing;
+	static uint32_t em_rx_last_done_ms;
+	bool in_em = dmr_emergency_in_progress();
+	if (in_em && !em_tx_active) {
+		em_tx_active = true;
+		em_tx_tone_played = true;
+		em_tone_done_ms = 0;
+		// V2.10a: Start 4-tone emergency alert BEFORE dmr_emergency_tick() so CSBK TX holds off until !beep_busy()
+		beep(sm, BEEP_EMERGENCY);
+	} else if (!in_em) {
+		em_tx_active = false;
+		em_tx_tone_played = false;
+		em_tone_done_ms = 0;
+	}
 	dmr_emergency_tick(now_ms, &c);
 	if (sm->dmr_running && dmr_emergency_config_serial() != sm->em_cfg_serial) {
 		dmr_configure(sm);	// the emergency option and target on or off; takes effect at the next call
 	}
 	bool want = dmr_emergency_hot_mic();
 	if (want && !sm->em_keyed && !sm->ptt) {
-		ptt_down(sm, now_ms);
-		sm->em_keyed = sm->ptt;		// held by the hot mic, even when refused (the deny shows until it ends)
+		// Wait for emergency alert tone + 200 ms tail AND any in-flight emergency data burst to finish
+		if (!em_tx_tone_played || beep_busy() || data_tx.list != NULL) {
+			em_tone_done_ms = 0;
+		} else {
+			if (em_tone_done_ms == 0)
+				em_tone_done_ms = now_ms ? now_ms : 1;
+			if ((uint32_t)(now_ms - em_tone_done_ms) >= 200u) {
+				ptt_down(sm, now_ms);
+				sm->em_keyed = sm->ptt;		// held by the hot mic, even when refused (the deny shows until it ends)
+			}
+		}
 	} else if (!want && sm->em_keyed) {
 		sm->em_keyed = false;
 		ptt_release(sm, false, now_ms);
 	}
 	if (dmr_emergency_take_tone()) {
 		beep(sm, BEEP_EMERGENCY);
+		em_rx_tone_playing = true;
+		em_rx_last_done_ms = 0;
+	}
+	bool voice_rx = (sm->view.ch.mode == RADIO_MODE_DMR)
+		? (sm->view.dmr.state == RDMR_RX)
+		: (sm->view.state == RS_RX);
+	dmr_emergency_alert_t ea;
+	bool em_rx_unack = dmr_emergency_alert(&ea);
+	if (!em_rx_unack) {
+		if (em_rx_tone_playing) {
+			beep_stop();
+			em_rx_tone_playing = false;
+		}
+		em_rx_last_done_ms = 0;
+	} else if (em_rx_tone_playing) {
+		if (!beep_busy()) {
+			em_rx_tone_playing = false;
+			em_rx_last_done_ms = now_ms ? now_ms : 1;
+		} else if (voice_rx) {
+			// Cut off the emergency RX tone only for incoming voice traffic (not emergency data packets)
+			beep_stop();
+			em_rx_tone_playing = false;
+			em_rx_last_done_ms = now_ms ? now_ms : 1;
+		}
+	} else {
+		// Sticky emergency RX alert: repeat tone every 5 seconds until dismissed/acknowledged
+		if (em_rx_last_done_ms == 0) {
+			em_rx_last_done_ms = now_ms ? now_ms : 1;
+		} else if (!voice_rx && sm->view.state != RS_TX && !beep_busy() &&
+			   (uint32_t)(now_ms - em_rx_last_done_ms) >= 5000u) {
+			beep(sm, BEEP_EMERGENCY);
+			em_rx_tone_playing = true;
+			em_rx_last_done_ms = 0;
+		}
 	}
 	emergency_save(now_ms);
 }
@@ -7286,6 +7417,14 @@ static void air_key(radio_sm_t *sm, uint32_t now_ms, uint32_t hz)
 		deny(sm, TXDENY_REFUSED);
 		return;
 	}
+	if (!sm->view.ch.no_beep && permit_local(sm)) {
+		permit_play(sm, BEEP_TX_PERMIT_SHORT);
+		uint32_t t0 = hal_millis();
+		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 350u) {
+			beep_service(false, hal_millis());
+			hal_delay_ms(5);
+		}
+	}
 	sm->view.state = RS_TX;		// speaker off, red LED on, before keying
 	sm->view.tx_auto = false;
 	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;
@@ -7625,7 +7764,17 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		changed(sm);
 		return;
 	}
+#else
+	uint8_t pre = 0;
 #endif
+	if (pre == 0 && !sm->view.ch.no_beep && permit_local(sm)) {
+		permit_play(sm, BEEP_TX_PERMIT_SHORT);
+		uint32_t t0 = hal_millis();
+		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 350u) {
+			beep_service(false, hal_millis());
+			hal_delay_ms(5);
+		}
+	}
 	sm->view.state = RS_TX;		// speaker off, red LED on, before keying
 	sm->view.tx_auto = false;
 	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;

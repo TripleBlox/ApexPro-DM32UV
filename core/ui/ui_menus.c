@@ -2666,7 +2666,7 @@ static const ui_scr_def_t chlist_screen = {
 // ======================= One channel's settings, edited in place (ui.md 2.1) =======================
 // Without CONFIG_CHANNEL_EDIT the rows are read only and OK goes to the channel
 
-enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RX_DGID, CE_YSF_VOICE, CE_RATE, CE_RX, CE_TX, CE_POWER, CE_RX_ONLY, CE_BW, CE_RX_TONE, CE_TX_TONE, CE_VOX,
+enum { CE_NAME, CE_NUMBER, CE_MODE, CE_CODE, CE_RX_DGID, CE_YSF_VOICE, CE_RATE, CE_RX, CE_TX, CE_POWER, CE_RX_ONLY, CE_BW, CE_RX_TONE, CE_TX_TONE, CE_BCL, CE_VOX,
        CE_BURST, CE_AES, CE_CC, CE_TS, CE_CONTACT, CE_LIST, CE_ID, CE_DMO, CE_BEEP, CE_ALIAS1, CE_ALIAS2, CE_TOT, CE_SCAN, CE_ECO,
        CE_ZONES, CE_GO, CE_SHARE, CE_SAVE, CE_SAVE_NEW, CE_COUNT, CE_NONE = 0xFF };
 
@@ -3014,7 +3014,7 @@ static void ced_build(void)
 	for (uint8_t r = 0; r < CE_COUNT; r++) {
 		if (r == CE_AES && (!CONFIG_DMR_AES || (!ced_keys_available && ced_ch.kind != CODEPLUG_KIND_DMR_AES) || !dmr || into || (ced_ch.kind && ced_ch.kind != CODEPLUG_KIND_DMR_AES)))
 			continue;
-		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_VOX || r == CE_BURST;
+		bool fm_only = r == CE_BW || r == CE_RX_TONE || r == CE_TX_TONE || r == CE_BCL || r == CE_VOX || r == CE_BURST;
 		bool dmr_only = r >= CE_CC && r <= CE_ALIAS2;
 		bool tone = r == CE_RX_TONE || r == CE_TX_TONE;
 		// P25, NXDN and YSF: no sub-audio tones or width; of the digital rows the talk target and unit ID (not
@@ -3221,7 +3221,7 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		TRN(LABEL_MODE, "Mode"), TRX(CHAN_LABEL_NAC, "NAC"), TRX(YSF_LABEL_RX_DGID, "RX DG-ID"),
 		TRN(QUICK_LABEL_VOICE, "Voice"), TRN(CHAN_LABEL_RATE, "Rate"), TRX(CHAN_LABEL_RX, "RX"), TRX(CHAN_LABEL_TX, "TX"), TRN(LABEL_POWER, "Power"),
 		TRN(WORD_RX_ONLY, "RX only"), TRN(CHAN_LABEL_BANDWIDTH, "Bandwidth"),
-		TRN(CHAN_LABEL_RX_TONE, "RX CTCSS/DCS"), TRN(CHAN_LABEL_TX_TONE, "TX CTCSS/DCS"), TRX(WORD_VOX, "VOX"),
+		TRN(CHAN_LABEL_RX_TONE, "RX CTCSS/DCS"), TRN(CHAN_LABEL_TX_TONE, "TX CTCSS/DCS"), TR_NONE, TRX(WORD_VOX, "VOX"),
 		TRN(WORD_TONE_BURST, "Tone burst"), TRN(CHAN_AES_KEY, "AES key"), TRN(CHAN_LABEL_COLOR_CODE, "Color code"),
 		TRN(LABEL_TIMESLOT, "Timeslot"), TRN(CHAN_LABEL_TX_CONTACT, "TX contact"),
 		TRN(CHAN_LABEL_RX_GROUP_LIST, "RX group list"), TRN(CHAN_LABEL_OWN_ID, "Own ID"),
@@ -3243,7 +3243,8 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 	if (ced_changed(r))
 		it->flags |= UI_ITEM_TEMP;
 #endif
-	str_copy(it->label, sizeof it->label, r == CE_DMO && ced_is_p25(ch) ? TR(CHAN_LABEL_TALKAROUND, "Talkaround") :
+	str_copy(it->label, sizeof it->label, r == CE_BCL ? "Busy lockout" :
+		r == CE_DMO && ced_is_p25(ch) ? TR(CHAN_LABEL_TALKAROUND, "Talkaround") :
 		r == CE_CODE && ced_is_nxdn(ch) ? "RAN" : r == CE_CODE && ced_is_ysf(ch) ? "TX DG-ID" : tr(labels[r]));
 #if CONFIG_ZONE_SHARE
 	if (r == CE_SHARE && !(feats() & UI_FEAT_ZONE_SHARE))
@@ -3350,6 +3351,11 @@ static void chinfo_item(uint16_t i, ui_item_t *it)
 		}
 #endif
 		sb_tone(&b, t);
+		break;
+	}
+	case CE_BCL: {
+		int32_t bcl = ui_svc_setting_get(UI_SET_BCL);
+		sb_str(&b, bcl == 1 ? "Carrier" : bcl == 2 ? "ToneSq" : "Off");
 		break;
 	}
 	case CE_VOX:
@@ -3815,6 +3821,8 @@ static bool chinfo_key(const input_event_t *ev)
 }
 #endif
 
+static uint8_t pick_ce = CE_NONE;
+
 static void chinfo_select(uint16_t i, bool hold)
 {
 #if CONFIG_ZONE_SHARE
@@ -3835,6 +3843,15 @@ static void chinfo_select(uint16_t i, bool hold)
 		return;
 	if (hold) {
 		ced_save(false);	// long OK saves, as it makes a quick setting permanent
+		return;
+	}
+	uint8_t r0 = ced_rows[i];
+	// V2.13a: In Large text mode, open drill-down picker sub-page for Channel Settings toggles/choices
+	if (ui_st.menu_large &&
+	    (r0 == CE_RX_ONLY || r0 == CE_BW || r0 == CE_BCL || r0 == CE_VOX || r0 == CE_BURST ||
+	     r0 == CE_DMO || r0 == CE_BEEP || r0 == CE_SCAN || r0 == CE_ECO || r0 == CE_TS)) {
+		pick_ce = r0;
+		ui_push(SCR_SET_PICK, 1);
 		return;
 	}
 	channel_t *c = &ced_ch;
@@ -3881,6 +3898,13 @@ static void chinfo_select(uint16_t i, bool hold)
 		ced_tone = r == CE_RX_TONE ? c->rx_tone : c->tx_tone;
 		ced_len = 0;
 		break;
+	case CE_BCL: {
+		int32_t next = (ui_svc_setting_get(UI_SET_BCL) + 1) % 3;
+		ui_svc_setting_set(UI_SET_BCL, next);
+		ui_svc_apply(UI_SET_BCL, next);
+		ui_toast(next == 1 ? "BCL: Carrier" : next == 2 ? "BCL: ToneSq" : "BCL: Off");
+		break;
+	}
 	case CE_VOX: c->vox = !c->vox; break;
 	case CE_BURST: c->tone_burst = !c->tone_burst; break;
 	case CE_CC:
@@ -4203,10 +4227,18 @@ static void ct_select(uint16_t i, bool hold)
 		ced_digits[0] = 0;
 		break;
 	case CT_TYPE:
-		ct.type = ct.type == CONTACT_PRIVATE ? CONTACT_GROUP : CONTACT_PRIVATE;
+		if (ui_st.menu_large) {
+			ui_push(SCR_SET_PICK, 2);
+		} else {
+			ct.type = ct.type == CONTACT_PRIVATE ? CONTACT_GROUP : CONTACT_PRIVATE;
+		}
 		break;
 	case CT_TS:
-		ct.timeslot = (uint8_t)((ct.timeslot + 1u) % 3u);
+		if (ui_st.menu_large) {
+			ui_push(SCR_SET_PICK, 3);
+		} else {
+			ct.timeslot = (uint8_t)((ct.timeslot + 1u) % 3u);
+		}
 		break;
 	case CT_SAVE:
 		ct_save();
@@ -5752,6 +5784,8 @@ static const char *about_text(void)
 	}
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
+	// Top line: DM32-APX custom firmware version
+	sb_str(&b, "DM32-APX V3.0\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -6788,7 +6822,8 @@ static const ui_scr_def_t tools_screen = {
 #if CONFIG_UI_SETTINGS
 
 typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
-enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_CRASH, SA_LANGUAGE, SA_HARDWARE, SA_FIXED_POS,
+enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_DATETIME, SA_CRASH, SA_LANGUAGE, SA_MENU_LAYOUT,
+	SA_BATT_ICON, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
 	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE };	// signaling tone steps, by sig_event_t
 
 typedef struct {
@@ -6865,7 +6900,7 @@ static const tr_id_t n_possend[] = { TRN(VALUE_OFF, "Off"), TRN(VALUE_1_MIN, "1 
 // emergency is hold to activate, so a long press only
 static const int16_t v_keyfn_press[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_MONITOR, KEYFN_TALK_TARGET, KEYFN_POWER,
 					 KEYFN_ZONE_UP, KEYFN_ZONE_DOWN, KEYFN_SCAN, KEYFN_SCAN_SKIP, KEYFN_MONITOR_TOGGLE,
-					 KEYFN_SPLIT,
+					 KEYFN_SPLIT, KEYFN_QUICK_SETTINGS,
 					 KEYFN_KEY_LOCK,
 					 KEYFN_HOME_ZONE,
 #if CONFIG_FM_TX_TONES
@@ -6891,6 +6926,7 @@ static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYF
 					TRN(KEYFN_VALUE_PREV_ZONE, "Prev zone"), TRN(WORD_SCAN, "Scan"),
 					     TRN(KEYFN_VALUE_SCAN_SKIP, "Scan skip"), TRN(KEYFN_VALUE_MONITOR_TOGGLE, "Monitor toggle"),
 					     TRN(KEYFN_VALUE_TALKAROUND, "Talkaround/Rev"),
+					     TRN(TITLE_QUICK_SETTINGS, "Quick settings"),
 					     TRN(WORD_KEY_LOCK, "Key lock"), TRN(KEYFN_VALUE_HOME_ZONE, "Home zone"),
 #if CONFIG_FM_TX_TONES
 					     TRN(WORD_TONE_BURST, "Tone burst"),
@@ -6912,7 +6948,7 @@ static const tr_id_t n_keyfn_press[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYF
 };
 static const int16_t v_keyfn_hold[] = { KEYFN_DEFAULT, KEYFN_NONE, KEYFN_TALK_TARGET, KEYFN_POWER, KEYFN_ZONE_UP,
 					KEYFN_ZONE_DOWN, KEYFN_SCAN, KEYFN_SCAN_SKIP, KEYFN_MONITOR_TOGGLE,
-					KEYFN_SPLIT,
+					KEYFN_SPLIT, KEYFN_QUICK_SETTINGS,
 #if CONFIG_DMR_EMERGENCY
 					KEYFN_EMERGENCY,
 #endif
@@ -6936,6 +6972,7 @@ static const tr_id_t n_keyfn_hold[] = { TRN(VALUE_DEFAULT, "Default"), TRN(KEYFN
 					TRN(KEYFN_VALUE_PREV_ZONE, "Prev zone"), TRN(WORD_SCAN, "Scan"),
 					TRN(KEYFN_VALUE_SCAN_SKIP, "Scan skip"), TRN(KEYFN_VALUE_MONITOR_TOGGLE, "Monitor toggle"),
 					TRN(KEYFN_VALUE_TALKAROUND, "Talkaround/Rev"),
+					TRN(TITLE_QUICK_SETTINGS, "Quick settings"),
 #if CONFIG_DMR_EMERGENCY
 					    TRN(TITLE_EMERGENCY, "Emergency"),
 #endif
@@ -7100,6 +7137,8 @@ static const set_item_t s_display[] = {
 	TOGGLE(TRN(SET_LABEL_FILLED_STATUS_BAR, "Filled status bar"), "top line", UI_SET_STRIP),
 #endif
 	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "accessibility", UI_SET_LARGE_TEXT),
+	ACTION(TR_NONE, "menu layout quick access large text", SA_MENU_LAYOUT),
+	ACTION(TR_NONE, "battery icon percent fuel gauge", SA_BATT_ICON),
 	TOGGLE(TRN(SET_LABEL_HINT_ROW, "Hint row"), "help", UI_SET_HINTS),
 #if CONFIG_DMR
 	TOGGLE(TRN(SET_LABEL_TG_NAME_FIRST, "Talkgroup name first"), "talk line label TG number Home",
@@ -7127,6 +7166,10 @@ static const set_item_t s_talk[] = {
 	TOGGLE(TRN(SET_LABEL_MIC_AGC, "Mic AGC"), "automatic gain level", UI_SET_MIC_AGC),
 	TOGGLE(TRN(SET_LABEL_MIC_NOISE_REDUCTION, "Mic noise reduction"), "noise suppression background",
 		UI_SET_NOISE_REDUCTION),
+	ACTION(TR_NONE, "rx profile mid treble bass boost eq speaker", SA_RX_PROFILE),
+	ACTION(TR_NONE, "rx leveling agc automatic receive volume", SA_RX_LEVELING),
+	ACTION(TR_NONE, "max volume level indoor earpiece limit speaker", SA_MAX_VOLUME),
+	ACTION(TR_NONE, "keep amp warm speaker mic pop click", SA_AMP_WARM),
 	TOGGLE(TRN(SET_LABEL_MONITOR_BY_DEFAULT, "Monitor by default"), "digital monitor promiscuous hear all",
 		UI_SET_HEAR_ALL_DEFAULT),
 	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), NULL, UI_SET_ALIAS_SHOW),
@@ -7156,6 +7199,9 @@ static const set_item_t s_lock[] = {
 	LIST(TRN(SET_LABEL_AUTO_LOCK, "Auto lock"), "keylock", UI_SET_AUTO_LOCK_S, v_lock, n_lock),
 	TOGGLE(TRN(SET_LABEL_PTT_WHEN_LOCKED, "PTT when locked"), NULL, UI_SET_PTT_LOCKED),
 	TOGGLE(TRN(SET_LABEL_KNOB_WHEN_LOCKED, "Knob when locked"), "volume knob key lock", UI_SET_KNOB_WHEN_LOCKED),
+	ACTION(TR_NONE, "idiot proof mode lock", SA_IDIOT_PROOF),
+	ACTION(TR_NONE, "unlock pin code", SA_IDIOT_PIN),
+	ACTION(TR_NONE, "idiot proof settings customize", SA_IDIOT_SETTINGS),
 };
 static const set_item_t s_location[] = {
 	TOGGLE(TRX(WORD_GPS, "GPS"), NULL, UI_SET_GPS),
@@ -7214,7 +7260,7 @@ static const set_item_t s_connections[] = {
 static const set_item_t s_power[] = {
 	TOGGLE(TRN(LABEL_BATTERY_SAVER, "Battery saver"), NULL, UI_SET_BATTERY_SAVER),
 	LIST(TRN(SET_LABEL_AUTO_POWER_OFF, "Auto power off"), NULL, UI_SET_AUTO_OFF_MIN, v_autooff, n_autooff),
-	NUMBER(TRN(SET_LABEL_LOW_BATTERY_WARNING, "Low battery warning"), NULL, UI_SET_LOW_BATTERY, 5, 30, 5, "%"),
+	NUMBER(TRN(SET_LABEL_LOW_BATTERY_WARNING, "Low battery warning"), NULL, UI_SET_LOW_BATTERY, 10, 90, 10, "%"),
 };
 #if CONFIG_KEY_ASSIGN
 // Settings > Keys: a row pair per key the board lets the user reassign, named as on the radio ("SK1", "SK1 hold")
@@ -7250,7 +7296,6 @@ static void key_labels(void)
 static const set_item_t s_keys[] = {
 	NUMBER(TRN(SET_LABEL_LONG_PRESS_TIME, "Long press time"), NULL, UI_SET_LONG_PRESS_MS, 400, 1200, 100, " ms"),
 	NUMBER(TRN(SET_LABEL_KEY_REPEAT, "Key repeat"), NULL, UI_SET_REPEAT_MS, 60, 300, 20, " ms"),
-	LIST(TRN(SET_LABEL_UP_DOWN_ON_HOME, "Up/Down on Home"), NULL, UI_SET_UPDOWN_HOME, v_updown, n_updown),
 #if CONFIG_KEY_ASSIGN
 #define KEY_ROWS(r) \
 	LIST(TR_NONE, "button programmable", UI_SET_KEY_FIRST + 2 * (r), v_keyfn_press, n_keyfn_press), \
@@ -7262,6 +7307,7 @@ static const set_item_t s_keys[] = {
 };
 static const set_item_t s_my_radio[] = {
 	ACTION(TRN(SET_ROW_DMR_ID_AND_NAME, "DMR ID and name"), "callsign", SA_MY_RADIO),
+	ACTION(TR_NONE, "date time clock gps timezone utc", SA_DATETIME),
 	// Also in Advanced, where users didn't look for it
 	ACTION(TRN(TITLE_ABOUT, "About"), "firmware version release build date", SA_FIRMWARE),
 };
@@ -7345,8 +7391,8 @@ static bool set_hidden(const set_item_t *s)
 #if CONFIG_KEY_ASSIGN
 	if (s->type != ST_ACTION && s->id >= UI_SET_KEY_FIRST && s->id <= UI_SET_KEY_LAST) {
 		key_labels();
-		// a key this radio doesn't have (side keys, then the keys programmable on Home)
-		return (s->id - UI_SET_KEY_FIRST) / 2 >= board.side_key_count + board.home_key_count;
+		// V2.13e: hide P1/P2 home key assignments (Hotbar owns P1/P2); keep only side keys
+		return (s->id - UI_SET_KEY_FIRST) / 2 >= board.side_key_count;
 	}
 #endif
 	if (s->type != ST_ACTION && s->id == UI_SET_VOLUME)
@@ -7866,12 +7912,51 @@ static void group_item(uint16_t i, ui_item_t *it)
 	const set_item_t *s = set_item_at(i);
 	if (s == NULL)
 		return;
-	str_copy(it->label, sizeof it->label, set_name(s, false));
+	const char *custom_lbl = NULL;
+	if (s->type == ST_ACTION) {
+		if (s->id == SA_MENU_LAYOUT) custom_lbl = "Menu";
+		else if (s->id == SA_BATT_ICON) custom_lbl = "Battery Icon";
+		else if (s->id == SA_RX_PROFILE) custom_lbl = "RX Profile";
+		else if (s->id == SA_RX_LEVELING) custom_lbl = "RX Leveling";
+		else if (s->id == SA_MAX_VOLUME) custom_lbl = "Max volume";
+		else if (s->id == SA_AMP_WARM) custom_lbl = "Keep amp warm";
+		else if (s->id == SA_DATETIME) custom_lbl = "Date and Time";
+		else if (s->id == SA_IDIOT_PROOF) custom_lbl = "Idiot-proof Mode";
+		else if (s->id == SA_IDIOT_PIN) custom_lbl = "Unlock PIN";
+		else if (s->id == SA_IDIOT_SETTINGS) custom_lbl = "Idiot-proof settings";
+	}
+	str_copy(it->label, sizeof it->label, custom_lbl != NULL ? custom_lbl : set_name(s, false));
 	bool edit = set_editing && i == ui_frame()->focus;
 	if (s->type != ST_ACTION)
 		set_value_text(s, edit ? set_value : ui_svc_setting_get(s->id), it->value, sizeof it->value);
 	else if (s->id == SA_LANGUAGE)
 		str_copy(it->value, sizeof it->value, lang_name(lang_current()));
+	else if (s->id == SA_MENU_LAYOUT)
+		str_copy(it->value, sizeof it->value, ui_st.menu_large ? "Large text" : "Quick access");
+	else if (s->id == SA_BATT_ICON)
+		str_copy(it->value, sizeof it->value, ui_st.batt_icon_only ? "Icon" : "Percent");
+	else if (s->id == SA_RX_PROFILE) {
+		static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
+		str_copy(it->value, sizeof it->value, rp_names[ui_st.rx_profile & 3u]);
+	} else if (s->id == SA_RX_LEVELING)
+		str_copy(it->value, sizeof it->value, ui_st.rx_leveling ? "On" : "Off");
+	else if (s->id == SA_MAX_VOLUME) {
+		static const char *const mv_names[10] = {
+			"Level 8", "Level 7", "Level 6", "Level 5", "Level 4",
+			"Level 3", "Level 2", "Level 1", "Indoor", "Earpiece",
+		};
+		str_copy(it->value, sizeof it->value, mv_names[ui_st.max_vol_att < 10u ? ui_st.max_vol_att : 0]);
+	} else if (s->id == SA_AMP_WARM)
+		str_copy(it->value, sizeof it->value, ui_st.keep_amp_warm ? "On" : "Off");
+	else if (s->id == SA_IDIOT_PROOF)
+		str_copy(it->value, sizeof it->value, ui_st.idiot_proof ? "On" : "Off");
+	else if (s->id == SA_IDIOT_PIN) {
+		if (ui_st.idiot_pin[0] == '\0')
+			str_copy(ui_st.idiot_pin, sizeof ui_st.idiot_pin, "1234");
+		str_copy(it->value, sizeof it->value, ui_st.idiot_pin);
+		if (ui_st.idiot_pin_edit)
+			it->flags |= UI_ITEM_EDIT;
+	}
 #if CONFIG_SIG_TONES
 	else if (s->id >= SA_SIG_BEGIN && s->id <= SA_SIG_IDLE)
 		sc_summary(it->value, sizeof it->value, (uint8_t)(s->id - SA_SIG_BEGIN));
@@ -7896,6 +7981,9 @@ static void set_store(const set_item_t *s, int32_t v)
 	}
 }
 
+static void apx_save_prefs(void);
+static const set_item_t *pick_set;
+
 static void group_select(uint16_t i, bool hold)
 {
 	const set_item_t *s = set_item_at(i);
@@ -7913,6 +8001,14 @@ static void group_select(uint16_t i, bool hold)
 		return;
 	}
 #endif
+	// V2.9c: In Large text mode, open a dedicated drill-down picker/entry screen for all settings parameters
+	if (ui_st.menu_large &&
+	    (s->type == ST_TOGGLE || s->type == ST_LIST || s->type == ST_NUMBER ||
+	     (s->type == ST_ACTION && (s->id == SA_MENU_LAYOUT || s->id == SA_BATT_ICON || s->id == SA_RX_PROFILE || s->id == SA_RX_LEVELING || s->id == SA_MAX_VOLUME || s->id == SA_AMP_WARM || s->id == SA_IDIOT_PIN)))) {
+		pick_set = s;
+		ui_push(SCR_SET_PICK, 0);
+		return;
+	}
 	int32_t v = ui_svc_setting_get(s->id);
 	switch (s->type) {
 	case ST_TOGGLE:
@@ -7954,8 +8050,66 @@ static void group_select(uint16_t i, bool hold)
 		case SA_FIRMWARE: ui_push(SCR_ABOUT, 0); break;
 		case SA_CODEPLUG: ui_push(SCR_INFO, INFO_CODEPLUG); break;
 		case SA_MY_RADIO: ui_push(SCR_DMR_ID, 0); break;
+		case SA_DATETIME: ui_push(SCR_DATETIME, 0); break;
 		case SA_RESET: ui_push(SCR_CONFIRM, 0); break;
 		case SA_LANGUAGE: ui_push(SCR_LANGUAGE, 0); break;
+		case SA_MENU_LAYOUT:
+			ui_st.menu_large = !ui_st.menu_large;
+			ui_toast(ui_st.menu_large ? "Menu: Large text" : "Menu: Quick access");
+			break;
+		case SA_BATT_ICON:
+			ui_st.batt_icon_only = !ui_st.batt_icon_only;
+			apx_save_prefs();
+			ui_toast(ui_st.batt_icon_only ? "Battery: Icon" : "Battery: Percent");
+			break;
+		case SA_RX_PROFILE: {
+			static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
+			ui_st.rx_profile = (uint8_t)((ui_st.rx_profile + 1u) & 3u);
+			apx_save_prefs();
+			ui_toast(rp_names[ui_st.rx_profile]);
+			break;
+		}
+		case SA_RX_LEVELING:
+			ui_st.rx_leveling = !ui_st.rx_leveling;
+			apx_save_prefs();
+			ui_toast(ui_st.rx_leveling ? "RX Leveling: On" : "RX Leveling: Off");
+			break;
+		case SA_MAX_VOLUME: {
+			static const char *const mv_names[10] = {
+				"Level 8", "Level 7", "Level 6", "Level 5", "Level 4",
+				"Level 3", "Level 2", "Level 1", "Indoor", "Earpiece",
+			};
+			ui_st.max_vol_att = (uint8_t)((ui_st.max_vol_att + 1u) % 10u);
+			apx_save_prefs();
+			ui_toast(mv_names[ui_st.max_vol_att]);
+			break;
+		}
+		case SA_AMP_WARM:
+			ui_st.keep_amp_warm = !ui_st.keep_amp_warm;
+			apx_save_prefs();
+			ui_toast(ui_st.keep_amp_warm ? "Keep amp warm: On" : "Keep amp warm: Off");
+			break;
+		case SA_IDIOT_PROOF:
+			if (ui_st.idiot_pin[0] == '\0')
+				str_copy(ui_st.idiot_pin, sizeof ui_st.idiot_pin, "1234");
+			if (!ui_st.idiot_proof) {
+				ui_st.idiot_confirm = true;
+			} else {
+				ui_st.idiot_proof = false;
+				ui_st.large_text = ui_st.idiot_prev_large;
+			}
+			break;
+		case SA_IDIOT_PIN:
+			if (ui_st.idiot_pin[0] == '\0')
+				str_copy(ui_st.idiot_pin, sizeof ui_st.idiot_pin, "1234");
+			ui_st.idiot_pin_edit = !ui_st.idiot_pin_edit;
+			ui_st.idiot_pin_len = 0;
+			if (ui_st.idiot_pin_edit)
+				ui_toast("Type 4 digits");
+			break;
+		case SA_IDIOT_SETTINGS:
+			ui_push(SCR_IDIOT_SET, 0);
+			break;
 #if CONFIG_SIG_TONES
 		case SA_SIG_BEGIN ... SA_SIG_IDLE: ui_push(SCR_SIG_CHAIN, (uint16_t)(s->id - SA_SIG_BEGIN)); break;
 #endif
@@ -8062,6 +8216,381 @@ static const ui_scr_def_t group_screen = {
 	.name = "group", .flags = SF_LIST, .hint = TRN(HINT_OK_CHANGE_BACK, "OK change  Back"),
 	.count = group_count, .item = group_item, .select = group_select, .key = group_key, .enter = group_enter,
 	.title = group_title,
+};
+
+// V2.9c: Large text drill-down option picker & keypad parameter entry screen
+static char pick_buf[16];
+static uint8_t pick_cur;
+static bool pick_editing;
+
+static bool set_pick_is_ct(void)
+{
+	return ui_frame()->arg == 2 || ui_frame()->arg == 3;
+}
+
+static bool set_pick_is_ce(void)
+{
+	return ui_frame()->arg == 1 && pick_ce != CE_NONE;
+}
+
+static bool set_pick_is_entry(void)
+{
+	return !set_pick_is_ce() && !set_pick_is_ct() && pick_set && (pick_set->type == ST_NUMBER ||
+			    (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN));
+}
+
+static uint16_t set_pick_count(void)
+{
+	if (ui_frame()->arg == 2) return 2;
+	if (ui_frame()->arg == 3) return 3;
+	if (set_pick_is_ce()) return pick_ce == CE_BCL ? 3 : 2;
+	if (!pick_set) return 0;
+	if (set_pick_is_entry()) return 1;
+	if (pick_set->type == ST_TOGGLE) return 2;
+	if (pick_set->type == ST_LIST) return pick_set->n;
+	if (pick_set->type == ST_ACTION && (pick_set->id == SA_MENU_LAYOUT || pick_set->id == SA_BATT_ICON || pick_set->id == SA_RX_LEVELING || pick_set->id == SA_AMP_WARM)) return 2;
+	if (pick_set->type == ST_ACTION && pick_set->id == SA_RX_PROFILE) return 4;
+	if (pick_set->type == ST_ACTION && pick_set->id == SA_MAX_VOLUME) return 10;
+	return 0;
+}
+
+static void set_pick_enter(void)
+{
+	if (ui_frame()->arg == 2) {
+		ui_frame()->focus = ct.type == CONTACT_PRIVATE ? 1 : 0;
+		return;
+	}
+	if (ui_frame()->arg == 3) {
+		ui_frame()->focus = ct.timeslot % 3u;
+		return;
+	}
+	if (set_pick_is_ce()) {
+		uint16_t cur = 0;
+		switch (pick_ce) {
+		case CE_RX_ONLY: cur = ced_ch.rx_only ? 0 : 1; break;
+		case CE_BW: cur = ced_ch.bw == RADIO_BW_25K ? 1 : 0; break;
+		case CE_BCL: cur = (uint16_t)(ui_svc_setting_get(UI_SET_BCL) % 3); break;
+		case CE_VOX: cur = ced_ch.vox ? 0 : 1; break;
+		case CE_BURST: cur = ced_ch.tone_burst ? 0 : 1; break;
+		case CE_DMO: cur = ced_ch.dmo ? 0 : 1; break;
+		case CE_BEEP: cur = !ced_ch.no_beep ? 0 : 1; break;
+		case CE_SCAN: cur = !ced_ch.scan_skip ? 0 : 1; break;
+		case CE_ECO: cur = !ced_ch.no_eco ? 0 : 1; break;
+		case CE_TS: cur = ced_ch.timeslot == 2 ? 1 : 0; break;
+		default: break;
+		}
+		ui_frame()->focus = cur;
+		return;
+	}
+	if (!pick_set) return;
+	pick_editing = false;
+	pick_buf[0] = '\0';
+	pick_cur = 0;
+	uint16_t cur = 0;
+	if (pick_set->type == ST_NUMBER) {
+		int32_t v = ui_svc_setting_get(pick_set->id);
+		if (v != 0 || pick_set->min > 0) {
+			sbuf_t b;
+			sb_init(&b, pick_buf, sizeof pick_buf);
+			if (v < 0) { sb_chr(&b, '-'); v = -v; }
+			sb_u32(&b, (uint32_t)v, 1);
+		}
+		pick_cur = (uint8_t)strlen(pick_buf);
+	} else if (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN) {
+		if (ui_st.idiot_pin[0])
+			str_copy(pick_buf, sizeof pick_buf, ui_st.idiot_pin);
+		pick_cur = (uint8_t)strlen(pick_buf);
+	} else if (pick_set->type == ST_TOGGLE) {
+		cur = ui_svc_setting_get(pick_set->id) ? 0 : 1;
+	} else if (pick_set->type == ST_LIST) {
+		int32_t v = ui_svc_setting_get(pick_set->id);
+		for (uint8_t k = 0; k < pick_set->n; k++) {
+			if (pick_set->values[k] == v) { cur = k; break; }
+		}
+	} else if (pick_set->type == ST_ACTION) {
+		if (pick_set->id == SA_MENU_LAYOUT) cur = ui_st.menu_large ? 1 : 0;
+		else if (pick_set->id == SA_BATT_ICON) cur = ui_st.batt_icon_only ? 1 : 0;
+		else if (pick_set->id == SA_RX_PROFILE) cur = ui_st.rx_profile & 3u;
+		else if (pick_set->id == SA_RX_LEVELING) cur = ui_st.rx_leveling ? 0 : 1;
+		else if (pick_set->id == SA_MAX_VOLUME) cur = (uint16_t)(9u - (ui_st.max_vol_att < 10u ? ui_st.max_vol_att : 0u));
+		else if (pick_set->id == SA_AMP_WARM) cur = ui_st.keep_amp_warm ? 0 : 1;
+	}
+	ui_frame()->focus = cur;
+}
+
+static const char *set_pick_title(void)
+{
+	if (ui_frame()->arg == 2) return "Type";
+	if (ui_frame()->arg == 3) return "Timeslot";
+	if (set_pick_is_ce()) {
+		switch (pick_ce) {
+		case CE_RX_ONLY: return "RX only";
+		case CE_BW: return "Bandwidth";
+		case CE_BCL: return "Busy lockout";
+		case CE_VOX: return "VOX";
+		case CE_BURST: return "Tone burst";
+		case CE_DMO: return "Direct mode";
+		case CE_BEEP: return "Talk permit beeps";
+		case CE_SCAN: return "Scan";
+		case CE_ECO: return "Battery saver";
+		case CE_TS: return "Timeslot";
+		default: return "Channel";
+		}
+	}
+	if (pick_set && pick_set->type == ST_ACTION) {
+		if (pick_set->id == SA_MENU_LAYOUT) return "Menu";
+		if (pick_set->id == SA_BATT_ICON) return "Battery Icon";
+		if (pick_set->id == SA_RX_PROFILE) return "RX Profile";
+		if (pick_set->id == SA_RX_LEVELING) return "RX Leveling";
+		if (pick_set->id == SA_MAX_VOLUME) return "Max volume";
+		if (pick_set->id == SA_AMP_WARM) return "Keep amp warm";
+		if (pick_set->id == SA_IDIOT_PIN) return "Unlock PIN";
+	}
+	return pick_set ? set_name(pick_set, false) : "";
+}
+
+static void set_pick_item(uint16_t i, ui_item_t *it)
+{
+	if (ui_frame()->arg == 2) {
+		str_copy(it->label, sizeof it->label, i == 0 ? "Talkgroup" : "Private");
+		return;
+	}
+	if (ui_frame()->arg == 3) {
+		str_copy(it->label, sizeof it->label, i == 0 ? "Channel" : i == 1 ? "TS 1" : "TS 2");
+		return;
+	}
+	if (set_pick_is_ce()) {
+		if (pick_ce == CE_BW)
+			str_copy(it->label, sizeof it->label, i == 0 ? "12.5 kHz" : "25 kHz");
+		else if (pick_ce == CE_BCL)
+			str_copy(it->label, sizeof it->label, i == 0 ? "Off" : i == 1 ? "Carrier" : "ToneSq");
+		else if (pick_ce == CE_TS)
+			str_copy(it->label, sizeof it->label, i == 0 ? "TS1" : "TS2");
+		else
+			str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
+		return;
+	}
+	if (!pick_set) return;
+	if (set_pick_is_entry()) {
+		if (pick_editing) {
+			it->flags |= UI_ITEM_EDIT;
+			sbuf_t b;
+			sb_init(&b, it->label, sizeof it->label);
+			size_t len = strlen(pick_buf);
+			for (size_t k = 0; k < len; k++) {
+				if (k == pick_cur) sb_chr(&b, '|');
+				sb_chr(&b, pick_buf[k]);
+			}
+			if (pick_cur >= len) sb_chr(&b, '|');
+			if (pick_set->type == ST_NUMBER && pick_set->unit) {
+				sb_chr(&b, ' ');
+				sb_str(&b, pick_set->unit);
+			}
+		} else if (pick_buf[0] == '\0') {
+			str_copy(it->label, sizeof it->label, "Unprogrammed");
+		} else {
+			sbuf_t b;
+			sb_init(&b, it->label, sizeof it->label);
+			sb_str(&b, pick_buf);
+			if (pick_set->type == ST_NUMBER && pick_set->unit) {
+				sb_chr(&b, ' ');
+				sb_str(&b, pick_set->unit);
+			}
+		}
+		return;
+	}
+	if (pick_set->type == ST_TOGGLE) {
+		str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
+	} else if (pick_set->type == ST_LIST && i < pick_set->n) {
+		str_copy(it->label, sizeof it->label, tr(pick_set->names[i]));
+	} else if (pick_set->type == ST_ACTION) {
+		if (pick_set->id == SA_MENU_LAYOUT)
+			str_copy(it->label, sizeof it->label, i == 0 ? "Quick access" : "Large text");
+		else if (pick_set->id == SA_BATT_ICON)
+			str_copy(it->label, sizeof it->label, i == 0 ? "Percent" : "Icon");
+		else if (pick_set->id == SA_RX_PROFILE) {
+			static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
+			str_copy(it->label, sizeof it->label, rp_names[i & 3u]);
+		} else if (pick_set->id == SA_RX_LEVELING)
+			str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
+		else if (pick_set->id == SA_MAX_VOLUME) {
+			static const char *const mv_pick[10] = {
+				"Earpiece", "Indoor", "Level 1", "Level 2", "Level 3",
+				"Level 4", "Level 5", "Level 6", "Level 7", "Level 8",
+			};
+			str_copy(it->label, sizeof it->label, mv_pick[i < 10u ? i : 9u]);
+		} else if (pick_set->id == SA_AMP_WARM)
+			str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
+	}
+}
+
+static void apx_save_prefs(void);
+
+static void set_pick_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (ui_frame()->arg == 2) {
+		ct.type = (i == 1) ? CONTACT_PRIVATE : CONTACT_GROUP;
+		ui_pop();
+		return;
+	}
+	if (ui_frame()->arg == 3) {
+		ct.timeslot = (uint8_t)(i % 3u);
+		ui_pop();
+		return;
+	}
+	if (set_pick_is_ce()) {
+		switch (pick_ce) {
+		case CE_RX_ONLY: ced_ch.rx_only = (i == 0); break;
+		case CE_BW: ced_ch.bw = (i == 1) ? RADIO_BW_25K : RADIO_BW_12K5; break;
+		case CE_BCL:
+			ui_svc_setting_set(UI_SET_BCL, (int32_t)i);
+			ui_svc_apply(UI_SET_BCL, (int32_t)i);
+			break;
+		case CE_VOX: ced_ch.vox = (i == 0); break;
+		case CE_BURST: ced_ch.tone_burst = (i == 0); break;
+		case CE_DMO: ced_ch.dmo = (i == 0); break;
+		case CE_BEEP: ced_ch.no_beep = (i == 1); break;
+		case CE_SCAN: ced_ch.scan_skip = (i == 1); break;
+		case CE_ECO: ced_ch.no_eco = (i == 1); break;
+		case CE_TS: ced_ch.timeslot = (i == 1) ? 2 : 1; break;
+		default: break;
+		}
+		ui_toast("Saved");
+		ui_pop();
+		return;
+	}
+	if (!pick_set) return;
+	if (set_pick_is_entry()) {
+		if (!pick_editing) {
+			pick_editing = true;
+			pick_cur = (uint8_t)strlen(pick_buf);
+			return;
+		}
+		pick_editing = false;
+		if (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN) {
+			if (strlen(pick_buf) == 4) {
+				str_copy(ui_st.idiot_pin, sizeof ui_st.idiot_pin, pick_buf);
+				ui_toast("Saved");
+				ui_pop();
+			} else {
+				ui_toast("Need 4 digits");
+				str_copy(pick_buf, sizeof pick_buf, ui_st.idiot_pin);
+			}
+		} else if (pick_set->type == ST_NUMBER) {
+			int32_t v = 0;
+			bool neg = false;
+			const char *p = pick_buf;
+			if (*p == '-') { neg = true; p++; }
+			while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+			if (neg) v = -v;
+			if (v < pick_set->min) v = pick_set->min;
+			if (v > pick_set->max) v = pick_set->max;
+			if (pick_set->step > 1)
+				v = pick_set->min + ((v - pick_set->min) / pick_set->step) * pick_set->step;
+			set_store(pick_set, v);
+			ui_toast("Saved");
+			ui_pop();
+		}
+		return;
+	}
+	if (pick_set->type == ST_TOGGLE) {
+		set_store(pick_set, i == 0 ? 1 : 0);
+	} else if (pick_set->type == ST_LIST && i < pick_set->n) {
+		set_store(pick_set, pick_set->values[i]);
+	} else if (pick_set->type == ST_ACTION) {
+		if (pick_set->id == SA_MENU_LAYOUT) {
+			ui_st.menu_large = (i == 1);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_BATT_ICON) {
+			ui_st.batt_icon_only = (i == 1);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_RX_PROFILE) {
+			ui_st.rx_profile = (uint8_t)(i & 3u);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_RX_LEVELING) {
+			ui_st.rx_leveling = (i == 0);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_MAX_VOLUME) {
+			ui_st.max_vol_att = (uint8_t)(i < 10u ? (9u - i) : 0u);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_AMP_WARM) {
+			ui_st.keep_amp_warm = (i == 0);
+			apx_save_prefs();
+		}
+	}
+	ui_toast("Saved");
+	ui_pop();
+}
+
+static bool set_pick_key(const input_event_t *ev)
+{
+	if (!set_pick_is_entry() || !pick_editing)
+		return false;
+	if (ev->gesture != GESTURE_PRESS && ev->gesture != GESTURE_REPEAT)
+		return false;
+	size_t len = strlen(pick_buf);
+	size_t max_len = (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN) ? 4u : 8u;
+	// V2.13d: P1/P2 move cursor left/right; Up/Down add/subtract 1; Back deletes char
+	if (ev->action == ACT_NAV_LEFT || ev->action == ACT_USER_1) {
+		if (pick_cur > 0) pick_cur--;
+		ui_dirty();
+		return true;
+	}
+	if (ev->action == ACT_NAV_RIGHT || ev->action == ACT_USER_4) {
+		if (pick_cur < len) pick_cur++;
+		ui_dirty();
+		return true;
+	}
+	if ((ev->action == ACT_NAV_UP || ev->action == ACT_NAV_DOWN) && pick_set->type == ST_NUMBER) {
+		int32_t v = 0;
+		bool neg = false;
+		const char *p = pick_buf;
+		if (*p == '-') { neg = true; p++; }
+		while (*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); p++; }
+		if (neg) v = -v;
+		int32_t step = (pick_set->step > 1) ? pick_set->step : 1;
+		v += (ev->action == ACT_NAV_UP) ? step : -step;
+		if (v < pick_set->min) v = pick_set->min;
+		if (v > pick_set->max) v = pick_set->max;
+		if (pick_set->step > 1)
+			v = pick_set->min + ((v - pick_set->min) / pick_set->step) * pick_set->step;
+		sbuf_t b;
+		sb_init(&b, pick_buf, sizeof pick_buf);
+		if (v < 0) { sb_chr(&b, '-'); v = -v; }
+		sb_u32(&b, (uint32_t)v, 1);
+		pick_cur = (uint8_t)strlen(pick_buf);
+		ui_dirty();
+		return true;
+	}
+	if (ev->action == ACT_BACK) {
+		if (pick_cur > 0 && len > 0) {
+			memmove(&pick_buf[pick_cur - 1], &pick_buf[pick_cur], len - pick_cur + 1);
+			pick_cur--;
+			ui_dirty();
+		} else {
+			pick_editing = false;
+			ui_dirty();
+		}
+		return true;
+	}
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		char ch = (char)('0' + (ev->action - ACT_DIGIT_0));
+		if (len < max_len) {
+			memmove(&pick_buf[pick_cur + 1], &pick_buf[pick_cur], len - pick_cur + 1);
+			pick_buf[pick_cur] = ch;
+			pick_cur++;
+			ui_dirty();
+		}
+		return true;
+	}
+	return false;
+}
+
+static const ui_scr_def_t set_pick_screen = {
+	.name = "set_pick", .flags = SF_LIST, .hint = TRN(HINT_OK_SAVE_BACK, "OK save  Back"),
+	.count = set_pick_count, .item = set_pick_item, .select = set_pick_select,
+	.key = set_pick_key, .enter = set_pick_enter, .title = set_pick_title,
 };
 
 #if RFOUNDRY_HWOPTS
@@ -8504,6 +9033,292 @@ static const ui_scr_def_t cpf_screen = {
 	.count = cpf_count, .item = cpf_item, .select = cpf_select, .body = cpf_body,
 };
 
+static void apx_save_prefs(void)
+{
+	uint8_t f0 = (uint8_t)((ui_st.dt_gps_fix ? 0x01u : 0) | (ui_st.dt_12h ? 0x02u : 0) |
+			       (ui_st.menu_large ? 0x04u : 0) | (ui_st.batt_icon_only ? 0x08u : 0) |
+			       ((ui_st.rx_profile & 0x03u) << 4) | (ui_st.rx_leveling ? 0x40u : 0));
+	uint8_t ipf = (uint8_t)((ui_st.ip_lock_chan ? 0x01u : 0) | (ui_st.ip_unlock_side ? 0x02u : 0) |
+				(ui_st.ip_unlock_menubar ? 0x04u : 0) | (ui_st.ip_unlock_p1p2 ? 0x08u : 0) |
+				(ui_st.ip_lock_emerg ? 0x10u : 0));
+	ui_svc_apx_save(f0, ui_st.dt_tz_offset, ipf);
+	ui_svc_apx_audio_save(ui_st.max_vol_att, ui_st.keep_amp_warm);
+}
+
+// --- V2.1h: Settings > My Radio > Date and Time (live ticking + keypad/arrow <edit> with OK save / Back revert) ---
+static bool dt_editing;
+static bool dt_typed;
+static int16_t dt_edit_val;
+
+static void dt_ensure_init(void)
+{
+	if (ui_st.dt_year == 0) {
+		ui_st.dt_year = 2026;
+		ui_st.dt_month = 12;
+		ui_st.dt_day = 2;
+		if (!ui_st.dt_gps_synced) {
+			ui_st.dt_hour = 12;
+			ui_st.dt_min = 0;
+			ui_st.dt_sec = 0;
+			ui_st.dt_base_ms = ui_st.now_ms;
+		}
+	}
+}
+
+static void dt_live_hms(uint8_t *hh, uint8_t *mm, uint8_t *ss)
+{
+	dt_ensure_init();
+	uint32_t elapsed = (ui_st.now_ms - ui_st.dt_base_ms) / 1000u;
+	uint32_t total = (uint32_t)ui_st.dt_hour * 3600u + (uint32_t)ui_st.dt_min * 60u + (uint32_t)ui_st.dt_sec + elapsed;
+	total %= 86400u;
+	*hh = (uint8_t)(total / 3600u);
+	*mm = (uint8_t)((total % 3600u) / 60u);
+	*ss = (uint8_t)(total % 60u);
+}
+
+static void dt_commit_hms(uint8_t hh, uint8_t mm, uint8_t ss)
+{
+	ui_st.dt_hour = hh;
+	ui_st.dt_min = mm;
+	ui_st.dt_sec = ss;
+	ui_st.dt_base_ms = ui_st.now_ms;
+}
+
+static uint16_t dt_count(void) { return 9; }
+
+static void dt_item(uint16_t i, ui_item_t *it)
+{
+	uint8_t hh, mm, ss;
+	dt_live_hms(&hh, &mm, &ss);
+	bool edit = dt_editing && i == ui_frame()->focus;
+	if (edit)
+		it->flags |= UI_ITEM_EDIT;
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	switch (i) {
+	case 0:
+		str_copy(it->label, sizeof it->label, "GPS fix");
+		str_copy(it->value, sizeof it->value, ui_st.dt_gps_fix ? "On" : "Off");
+		break;
+	case 1:
+		str_copy(it->label, sizeof it->label, "Time Format");
+		str_copy(it->value, sizeof it->value, ui_st.dt_12h ? "12-hour" : "24-hour");
+		break;
+	case 2: {
+		int16_t tz = edit ? dt_edit_val : ui_st.dt_tz_offset;
+		str_copy(it->label, sizeof it->label, "Time Zone");
+		sb_str(&b, tz >= 0 ? "UTC+" : "UTC-");
+		sb_u32(&b, (uint32_t)(tz >= 0 ? tz : -tz), 1);
+		break;
+	}
+	case 3:
+		str_copy(it->label, sizeof it->label, "Year");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : ui_st.dt_year), 4);
+		break;
+	case 4:
+		str_copy(it->label, sizeof it->label, "Month");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : ui_st.dt_month), 2);
+		break;
+	case 5:
+		str_copy(it->label, sizeof it->label, "Day");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : ui_st.dt_day), 2);
+		break;
+	case 6:
+		str_copy(it->label, sizeof it->label, "Hour");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : hh), 2);
+		break;
+	case 7:
+		str_copy(it->label, sizeof it->label, "Minute");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : mm), 2);
+		break;
+	case 8:
+		str_copy(it->label, sizeof it->label, "Second");
+		sb_u32(&b, (uint32_t)(edit ? dt_edit_val : ss), 2);
+		break;
+	}
+}
+
+static void dt_select(uint16_t i, bool lng)
+{
+	(void)lng;
+	uint8_t hh, mm, ss;
+	dt_live_hms(&hh, &mm, &ss);
+	if (i == 0) {
+		ui_st.dt_gps_fix = !ui_st.dt_gps_fix;
+		apx_save_prefs();
+		ui_toast(ui_st.dt_gps_fix ? "Clock: GPS fix" : "Clock: Manual");
+		return;
+	}
+	if (i == 1) {
+		ui_st.dt_12h = !ui_st.dt_12h;
+		apx_save_prefs();
+		ui_toast(ui_st.dt_12h ? "Format: 12-hour" : "Format: 24-hour");
+		return;
+	}
+	if (!dt_editing) {
+		dt_editing = true;
+		dt_typed = false;
+		switch (i) {
+		case 2: dt_edit_val = ui_st.dt_tz_offset; break;
+		case 3: dt_edit_val = (int16_t)ui_st.dt_year; break;
+		case 4: dt_edit_val = ui_st.dt_month; break;
+		case 5: dt_edit_val = ui_st.dt_day; break;
+		case 6: dt_edit_val = hh; break;
+		case 7: dt_edit_val = mm; break;
+		case 8: dt_edit_val = ss; break;
+		}
+		return;
+	}
+	dt_editing = false;
+	dt_typed = false;
+	switch (i) {
+	case 2:
+		if (dt_edit_val < -12) dt_edit_val = -12;
+		if (dt_edit_val > 14) dt_edit_val = 14;
+		ui_st.dt_tz_offset = (int8_t)dt_edit_val;
+		apx_save_prefs();
+		break;
+	case 3:
+		if (dt_edit_val < 2000) dt_edit_val = 2000;
+		if (dt_edit_val > 2099) dt_edit_val = 2099;
+		ui_st.dt_year = (uint16_t)dt_edit_val;
+		break;
+	case 4:
+		if (dt_edit_val < 1) dt_edit_val = 1;
+		if (dt_edit_val > 12) dt_edit_val = 12;
+		ui_st.dt_month = (uint8_t)dt_edit_val;
+		break;
+	case 5:
+		if (dt_edit_val < 1) dt_edit_val = 1;
+		if (dt_edit_val > 31) dt_edit_val = 31;
+		ui_st.dt_day = (uint8_t)dt_edit_val;
+		break;
+	case 6:
+		if (dt_edit_val < 0) dt_edit_val = 0;
+		if (dt_edit_val > 23) dt_edit_val = 23;
+		dt_commit_hms((uint8_t)dt_edit_val, mm, ss);
+		break;
+	case 7:
+		if (dt_edit_val < 0) dt_edit_val = 0;
+		if (dt_edit_val > 59) dt_edit_val = 59;
+		dt_commit_hms(hh, (uint8_t)dt_edit_val, ss);
+		break;
+	case 8:
+		if (dt_edit_val < 0) dt_edit_val = 0;
+		if (dt_edit_val > 59) dt_edit_val = 59;
+		dt_commit_hms(hh, mm, (uint8_t)dt_edit_val);
+		break;
+	}
+}
+
+static bool dt_key(const input_event_t *ev)
+{
+	if (!dt_editing)
+		return false;
+	if (ev->gesture == GESTURE_PRESS && ev->action == ACT_BACK) {
+		dt_editing = false;
+		dt_typed = false;
+		return true;
+	}
+	if (ev->gesture == GESTURE_PRESS && ev->action == ACT_SELECT) {
+		dt_select(ui_frame()->focus, false);
+		return true;
+	}
+	if (ev->gesture == GESTURE_PRESS && ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		int16_t d = (int16_t)(ev->action - ACT_DIGIT_0);
+		uint16_t row = ui_frame()->focus;
+		int16_t max_v = (row == 3) ? 9999 : 99;
+		if (!dt_typed) {
+			dt_edit_val = d;
+			dt_typed = true;
+		} else if (dt_edit_val * 10 + d <= max_v) {
+			dt_edit_val = (int16_t)(dt_edit_val * 10 + d);
+		} else {
+			dt_edit_val = d;
+		}
+		return true;
+	}
+	int dir = 0;
+	if (ev->action == ACT_NAV_UP || ev->action == ACT_NAV_RIGHT)
+		dir = 1;
+	else if (ev->action == ACT_NAV_DOWN || ev->action == ACT_NAV_LEFT)
+		dir = -1;
+	else if (ev->action == ACT_ENC_STEP)
+		dir = ev->value > 0 ? 1 : -1;
+	if (dir != 0 && (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT || ev->action == ACT_ENC_STEP)) {
+		int16_t lo = 0, hi = 59;
+		switch (ui_frame()->focus) {
+		case 2: lo = -12; hi = 14; break;
+		case 3: lo = 2025; hi = 2035; break;
+		case 4: lo = 1; hi = 12; break;
+		case 5: lo = 1; hi = 31; break;
+		case 6: lo = 0; hi = 23; break;
+		case 7: lo = 0; hi = 59; break;
+		case 8: lo = 0; hi = 59; break;
+		}
+		dt_edit_val = (int16_t)(dt_edit_val + dir);
+		if (dt_edit_val > hi) dt_edit_val = lo;
+		if (dt_edit_val < lo) dt_edit_val = hi;
+		return true;
+	}
+	return true;
+}
+
+static void dt_enter(void) { dt_editing = false; }
+static const char *dt_title(void) { return "Date and Time"; }
+static const char *dt_hint_s(void) { return "OK: Change/Save  Back"; }
+
+static const ui_scr_def_t datetime_screen = {
+	.name = "datetime", .flags = SF_LIST, .title = dt_title, .hint_fn = dt_hint_s,
+	.enter = dt_enter, .key = dt_key,
+	.count = dt_count, .item = dt_item, .select = dt_select,
+};
+
+// --- V2.5a: Settings > Key lock > Idiot-proof settings ---
+static uint16_t ipset_count(void) { return 5; }
+static void ipset_item(uint16_t i, ui_item_t *it)
+{
+	switch (i) {
+	case 0:
+		str_copy(it->label, sizeof it->label, "Channels");
+		str_copy(it->value, sizeof it->value, ui_st.ip_lock_chan ? "Locked" : "Unlocked");
+		break;
+	case 1:
+		str_copy(it->label, sizeof it->label, "Side Keys");
+		str_copy(it->value, sizeof it->value, ui_st.ip_unlock_side ? "Unlocked" : "Locked");
+		break;
+	case 2:
+		str_copy(it->label, sizeof it->label, "Menu Bar");
+		str_copy(it->value, sizeof it->value, ui_st.ip_unlock_menubar ? "Unlocked" : "Locked");
+		break;
+	case 3:
+		str_copy(it->label, sizeof it->label, "P1/P2");
+		str_copy(it->value, sizeof it->value, ui_st.ip_unlock_p1p2 ? "Unlocked" : "Locked");
+		break;
+	case 4:
+		str_copy(it->label, sizeof it->label, "Emergency");
+		str_copy(it->value, sizeof it->value, ui_st.ip_lock_emerg ? "Locked" : "Unlocked");
+		break;
+	}
+}
+static void ipset_select(uint16_t i, bool lng)
+{
+	(void)lng;
+	switch (i) {
+	case 0: ui_st.ip_lock_chan = !ui_st.ip_lock_chan; break;
+	case 1: ui_st.ip_unlock_side = !ui_st.ip_unlock_side; break;
+	case 2: ui_st.ip_unlock_menubar = !ui_st.ip_unlock_menubar; break;
+	case 3: ui_st.ip_unlock_p1p2 = !ui_st.ip_unlock_p1p2; break;
+	case 4: ui_st.ip_lock_emerg = !ui_st.ip_lock_emerg; break;
+	}
+	apx_save_prefs();
+}
+static const char *ipset_title(void) { return "Idiot-proof settings"; }
+static const ui_scr_def_t idiot_set_screen = {
+	.name = "idiot-set", .flags = SF_LIST, .title = ipset_title, .hint_fn = dt_hint_s,
+	.count = ipset_count, .item = ipset_item, .select = ipset_select,
+};
+
 const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_HOME] = &home_screen, [SCR_QUICK] = &quick_screen, [SCR_HUB] = &hub_screen,
 	[SCR_FIND] = &ui_find_screen, [SCR_ACTIONS] = &actions_screen, [SCR_CONTACTS] = &contacts_screen,
@@ -8511,6 +9326,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_MESSAGE_READ] = &message_read_screen,
 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
+	[SCR_SET_PICK] = &set_pick_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK
 	[SCR_INCOMING_CALL] = &incoming_call_screen,
@@ -8590,4 +9406,6 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_DUAL] = &ui_dual_screen, [SCR_DUAL_PICK] = &ui_dual_pick_screen,
 	[SCR_DUAL_ZONE] = &ui_dual_zone_screen,
 #endif
+	[SCR_DATETIME] = &datetime_screen,
+	[SCR_IDIOT_SET] = &idiot_set_screen,
 };

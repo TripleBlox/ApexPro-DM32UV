@@ -3,6 +3,7 @@
 // Beeps and alert tones (beep.h)
 #include <string.h>
 #include "radio/beep.h"
+#include "dsp/miclimit.h"
 #include "config.h"
 
 #if CONFIG_BEEP
@@ -21,28 +22,32 @@
 #define STALL_POLLS	8		// beep_service polls (25 ms) without a block: the stream's clock stopped, give up
 
 // Distinct sounds (radio users tell them apart without looking, docs/ux/survey.md)
-static const beep_seg_t p_key[] = { { 1000, 25 } };
+static const beep_seg_t p_key[] = { { 910, 40 } };
 static const beep_seg_t p_error[] = { { 400, 150 } };
-static const beep_seg_t p_permit[] = { { 1600, 50 }, { 0, 40 }, { 1600, 50 } };
-static const beep_seg_t p_permit_short[] = { { 1600, 80 } };	// the same pitch, once: it delays keying
+// V2.10f: Classic APX 910 Hz 3-beep Talk Permit tone (60/20/30/20/70 ms = 200 ms) for all modes
+static const beep_seg_t p_permit[] = { { 910, 60 }, { 0, 20 }, { 910, 30 }, { 0, 20 }, { 910, 70 } };
+static const beep_seg_t p_permit_short[] = { { 910, 60 }, { 0, 20 }, { 910, 30 }, { 0, 20 }, { 910, 70 } };
 static const beep_seg_t p_deny[] = { { 300, 400 } };
 static const beep_seg_t p_call_end[] = { { 1200, 50 }, { 0, 30 }, { 900, 70 } };
 static const beep_seg_t p_tot[] = { { 1000, 100 }, { 0, 100 }, { 1000, 100 } };
-static const beep_seg_t p_batt_low[] = { { 800, 150 }, { 0, 100 }, { 600, 200 } };
+// V2.10e: APX low battery chirp (1850 Hz 30/20/50 ms, 250 ms pause, 1850 Hz 30/20/50 ms)
+static const beep_seg_t p_batt_low[] = {
+	{ 1850, 30 }, { 0, 20 }, { 1850, 50 }, { 0, 250 },
+	{ 1850, 30 }, { 0, 20 }, { 1850, 50 },
+};
 static const beep_seg_t p_batt_crit[] = { { 600, 150 }, { 0, 80 }, { 600, 150 }, { 0, 80 }, { 600, 150 } };
 static const beep_seg_t p_scan_hold[] = { { 1400, 40 } };
-// Two-tone warble, like no other beep: someone else's emergency
-static const beep_seg_t p_emergency[] = { { 1500, 160 }, { 900, 160 }, { 1500, 160 }, { 900, 160 }, { 1500, 160 },
-					  { 900, 160 } };
+// APX-style emergency alert tone: 600 Hz / 910 Hz alternating (500 ms each)
+static const beep_seg_t p_emergency[] = { { 600, 500 }, { 910, 500 }, { 600, 500 }, { 910, 500 } };
 // Rising three-note chime: a message
 static const beep_seg_t p_message[] = { { 1000, 60 }, { 0, 30 }, { 1300, 60 }, { 0, 30 }, { 1700, 90 } };
 // Two rising notes: back on the trunked system
 static const beep_seg_t p_system_back[] = { { 1000, 60 }, { 0, 60 }, { 1400, 60 } };
-// A fast 1400 / 1100 Hz trill, rung twice like a phone: a call alert paged this radio. Unlike the slow, wide
-// emergency warble
-static const beep_seg_t p_call_alert[] = { { 1400, 40 }, { 1100, 40 }, { 1400, 40 }, { 1100, 40 }, { 1400, 40 },
-					   { 1100, 40 }, { 0, 200 }, { 1400, 40 }, { 1100, 40 }, { 1400, 40 },
-					   { 1100, 40 }, { 1400, 40 }, { 1100, 40 } };
+// Call alert tone: 4 repeats of 910 Hz (200 ms) + silence (80 ms)
+static const beep_seg_t p_call_alert[] = {
+	{ 910, 200 }, { 0, 80 }, { 910, 200 }, { 0, 80 },
+	{ 910, 200 }, { 0, 80 }, { 910, 200 }, { 0, 80 },
+};
 // The speaker test (tests/hil/test_speaker.py): silence with the route up (a pop or a click there is the route's, not
 // the sweep's), the sweep, a short tail
 static const beep_seg_t p_sweep[] = { { 0, 400 }, { BEEP_HZ_SWEEP, 4000 }, { 0, 200 } };
@@ -278,6 +283,12 @@ bool beep_busy(void)
 	return tone_on || cb_active || LOAD(req_seq) != cb_seq;
 }
 
+void beep_stop(void)
+{
+	cb_active = false;
+	cb_seq = LOAD(req_seq);
+}
+
 void beep_play(beep_t b, uint8_t level, bool shared)
 {
 	if (b <= BEEP_NONE || (b >= BEEP_COUNT && (!CONFIG_SIG_TONES || b != BEEP_CUSTOM)) || level == 0) {
@@ -311,7 +322,13 @@ void beep_play(beep_t b, uint8_t level, bool shared)
 		return;
 	}
 	req_pattern = (uint8_t)b;
-	req_level = level > 100 ? 100 : level;
+	uint32_t lv = level > 100 ? 100 : level;
+	uint32_t sc = rx_max_vol_q8();
+	if (sc < 256u) {
+		lv = (lv * sc) / 256u;
+		if (lv < 1u) lv = 1u;
+	}
+	req_level = (uint8_t)lv;
 	lead_target = lead_blocks();	// before the warm below: an amplifier only just powered still needs the lead
 	beep_warm(last_now);		// a beep is a sound: the amplifier stays up for the next one
 	STORE(req_seq, (uint8_t)(req_seq + 1));
@@ -372,7 +389,12 @@ void beep_play_custom(const beep_seg_t *segs, uint8_t n, uint8_t level, bool sha
 void beep_service(bool shared, uint32_t now_ms)
 {
 	last_now = now_ms;
-	if (warm_on && (int32_t)(now_ms - warm_until) >= 0) {
+	if (keep_amp_warm_on) {
+		if (!warm_on && aud != NULL && aud->speaker_warm != NULL) {
+			warm_on = true;
+			aud->speaker_warm(true);
+		}
+	} else if (warm_on && (int32_t)(now_ms - warm_until) >= 0) {
 		warm_on = false;
 		if (aud != NULL && aud->speaker_warm != NULL) {
 			aud->speaker_warm(false);

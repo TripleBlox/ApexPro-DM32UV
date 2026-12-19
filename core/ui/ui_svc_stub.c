@@ -91,6 +91,7 @@ WEAK bool ui_svc_dual_rx(const radio_view_t *v, uint8_t pane, ui_dual_rx_t *out)
 	return false;
 }
 WEAK void ui_svc_beep(uint8_t beep) { (void)beep; }
+WEAK void ui_svc_call_alert_led(bool active) { (void)active; }
 WEAK void ui_svc_vibrate(uint8_t vibe) { (void)vibe; }
 WEAK void ui_svc_ptt_block(bool blocked) { (void)blocked; }
 WEAK void ui_svc_dtmf_block(bool blocked) { (void)blocked; }
@@ -253,3 +254,30 @@ bool ui_svc_ram_set(uint8_t id, int32_t value)
 
 WEAK int32_t ui_svc_setting_get(uint8_t id) { return ui_svc_ram_get(id); }
 WEAK bool ui_svc_setting_set(uint8_t id, int32_t value) { return ui_svc_ram_set(id, value); }
+
+static uint8_t stub_apx_f0, stub_apx_ip;
+static int8_t stub_apx_tz;
+__attribute__((weak)) void ui_svc_apx_load(uint8_t *flags0, int8_t *tz_offset, uint8_t *ip_flags)
+{
+	if (flags0) *flags0 = stub_apx_f0;
+	if (tz_offset) *tz_offset = stub_apx_tz;
+	if (ip_flags) *ip_flags = stub_apx_ip;
+}
+__attribute__((weak)) void ui_svc_apx_save(uint8_t flags0, int8_t tz_offset, uint8_t ip_flags)
+{
+	stub_apx_f0 = flags0;
+	stub_apx_tz = tz_offset;
+	stub_apx_ip = ip_flags;
+}
+static uint8_t stub_apx_maxvol;
+static bool stub_apx_warm;
+__attribute__((weak)) void ui_svc_apx_audio_load(uint8_t *max_vol_att, bool *keep_amp_warm)
+{
+	if (max_vol_att) *max_vol_att = stub_apx_maxvol;
+	if (keep_amp_warm) *keep_amp_warm = stub_apx_warm;
+}
+__attribute__((weak)) void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm)
+{
+	stub_apx_maxvol = max_vol_att;
+	stub_apx_warm = keep_amp_warm;
+}

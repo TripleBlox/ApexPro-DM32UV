@@ -73,6 +73,54 @@
 _Static_assert(CODEPLUG_CONTACTS_MAX <= 0x7FF, "the crash report's target doesn't fit settings_crash_contact");
 #endif
 
+#include "dsp/miclimit.h"
+
+void ui_svc_apx_load(uint8_t *flags0, int8_t *tz_offset, uint8_t *ip_flags)
+{
+	uint8_t b0 = SETTINGS_FIELD(apx_ext[2]);
+	uint8_t b1 = SETTINGS_FIELD(apx_ext[3]);
+	uint8_t e0 = SETTINGS_FIELD(apx_ext[0]);
+	if (flags0) *flags0 = (uint8_t)((b0 & 0x07u) | ((e0 & 0x0Fu) << 3));
+	if (ip_flags) *ip_flags = (uint8_t)((b0 >> 3) & 0x1Fu);
+	if (tz_offset) *tz_offset = (int8_t)b1;
+	rx_audio_profile = (uint8_t)((e0 >> 1) & 0x03u);
+	rx_audio_leveling = (uint8_t)((e0 >> 3) & 0x01u);
+}
+
+void ui_svc_apx_save(uint8_t flags0, int8_t tz_offset, uint8_t ip_flags)
+{
+	settings_t *st = settings_begin();
+	st->apx_ext[2] = (uint8_t)((flags0 & 0x07u) | ((ip_flags & 0x1Fu) << 3));
+	st->apx_ext[3] = (uint8_t)tz_offset;
+	st->apx_ext[0] = (uint8_t)((st->apx_ext[0] & 0xF0u) | ((flags0 >> 3) & 0x0Fu));
+	settings_end(hal_millis());
+	rx_audio_profile = (uint8_t)((flags0 >> 4) & 0x03u);
+	rx_audio_leveling = (uint8_t)((flags0 >> 6) & 0x01u);
+}
+
+void ui_svc_apx_audio_load(uint8_t *max_vol_att, bool *keep_amp_warm)
+{
+	uint8_t e0 = SETTINGS_FIELD(apx_ext[0]);
+	uint8_t e1 = SETTINGS_FIELD(apx_ext[1]);
+	if (e1 > 9u) e1 = 0;
+	bool warm = (e0 & 0x10u) != 0;
+	if (max_vol_att) *max_vol_att = e1;
+	if (keep_amp_warm) *keep_amp_warm = warm;
+	rx_max_vol_att = e1;
+	keep_amp_warm_on = warm ? 1u : 0u;
+}
+
+void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm)
+{
+	if (max_vol_att > 9u) max_vol_att = 0;
+	settings_t *st = settings_begin();
+	st->apx_ext[0] = (uint8_t)((st->apx_ext[0] & ~0x10u) | (keep_amp_warm ? 0x10u : 0u));
+	st->apx_ext[1] = max_vol_att;
+	settings_end(hal_millis());
+	rx_max_vol_att = max_vol_att;
+	keep_amp_warm_on = keep_amp_warm ? 1u : 0u;
+}
+
 uint32_t ui_svc_feat_storage(void)
 {
 	return UI_FEAT_SAVE_CHANNEL | UI_FEAT_FACTORY_RESET;
@@ -165,6 +213,7 @@ static __attribute__((noinline)) int32_t setting_get_radio(uint8_t id)
 	case UI_SET_KEY_TONES:
 	case UI_SET_TONE_VOLUME:
 	case UI_SET_TOT_S:
+	case UI_SET_BCL:
 	case UI_SET_BACKLIGHT_S:
 	case UI_SET_BATTERY_SAVER:
 		radio_get_settings(&rs);
@@ -174,6 +223,8 @@ static __attribute__((noinline)) int32_t setting_get_radio(uint8_t id)
 			return (rs.beep_level + 5) / 10;
 		if (id == UI_SET_TOT_S)
 			return rs.tot_s;
+		if (id == UI_SET_BCL)
+			return rs.bcl;
 		if (id == UI_SET_BACKLIGHT_S)	// < 0: dims, never goes off
 			return rs.backlight_off_s == 0 && rs.backlight_dim_s != 0 ? -(int32_t)rs.backlight_dim_s
 										    : rs.backlight_dim_s;
@@ -524,7 +575,7 @@ bool ui_svc_setting_set(uint8_t id, int32_t value)
 		} else if (id == UI_SET_UPDOWN_HOME) {
 			st->updown_home = (uint8_t)((st->updown_home & ~SETTINGS_SMALL_MASK) | clamp16(value, 0, 2));
 		} else if (id == UI_SET_LOW_BATTERY) {
-			st->low_batt_pct = (uint8_t)clamp16(value, 0, 50);
+			st->low_batt_pct = (uint8_t)clamp16(value, 0, 90);
 		} else {
 			st->auto_off_min = clamp16(value, 0, 24u * 60u);
 		}

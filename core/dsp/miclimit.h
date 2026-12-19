@@ -154,4 +154,92 @@ static inline void miclimit_play_block(miclimit_t *l, uint16_t set_q8, bool play
 	(void)miclimit_block(l, set_q8, buf, buf, n);
 }
 
+// V3.0: DMR RX Audio Leveling + RX Audio Profile EQ + Max Volume (speaker only; TX uses upstream baseline)
+typedef struct {
+	uint16_t lev_q8;	// RX Leveling current Q8 gain (256 = 0 dB)
+	int32_t lp_lo;		// RX Profile ~500 Hz 1-pole LPF state
+	int32_t lp_hi;		// RX Profile ~2000 Hz 1-pole LPF state
+} rx_audio_dsp_t;
+
+extern volatile uint8_t rx_audio_profile;
+extern volatile uint8_t rx_audio_leveling;
+extern volatile uint8_t rx_max_vol_att;		// 0=Level 8 (0 dB) .. 7=Level 1, 8=Indoor, 9=Earpiece (-24 dB)
+extern volatile uint8_t keep_amp_warm_on;	// hold speaker amp warm between RX calls/beeps
+
+static inline uint16_t rx_max_vol_q8(void)
+{
+	static const uint16_t tbl[10] = {
+		256, 203, 161, 128, 102, 81, 64, 51, 32, 16,
+	};
+	uint8_t att = rx_max_vol_att;
+	return att < 10u ? tbl[att] : 16u;
+}
+
+static inline void rx_audio_dsp_reset(rx_audio_dsp_t *d)
+{
+	d->lev_q8 = MICLIMIT_UNITY;
+	d->lp_lo = 0;
+	d->lp_hi = 0;
+}
+
+static inline void rx_audio_dsp_block(rx_audio_dsp_t *d, int16_t *pcm, uint16_t n)
+{
+	if (n == 0) {
+		return;
+	}
+	if (rx_audio_leveling) {
+		uint32_t peak = 0;
+		for (uint16_t i = 0; i < n; i++) {
+			int32_t v = pcm[i];
+			uint32_t a = (uint32_t)(v < 0 ? -v : v);
+			if (a > peak) peak = a;
+		}
+		uint32_t prev = d->lev_q8 ? d->lev_q8 : MICLIMIT_UNITY;
+		uint32_t next = prev;
+		if (peak < 400u) {
+			if (next > MICLIMIT_UNITY) next = prev - ((prev - MICLIMIT_UNITY + 7u) / 8u);
+			else if (next < MICLIMIT_UNITY) next = prev + ((MICLIMIT_UNITY - prev + 7u) / 8u);
+		} else {
+			uint32_t want = (14000u * 256u) / peak;
+			if (want < 128u) want = 128u;
+			if (want > 768u) want = 768u;
+			if (want < prev) next = (prev + want) / 2u;
+			else next = prev + (want - prev) / 8u;
+			uint32_t max_safe = (28000u * 256u) / peak;
+			if (next > max_safe) next = max_safe;
+		}
+		int32_t span = (int32_t)next - (int32_t)prev;
+		for (uint16_t i = 0; i < n; i++) {
+			int32_t g = (int32_t)prev + (span * (int32_t)(i + 1u)) / (int32_t)n;
+			int32_t y = ((int32_t)pcm[i] * g) / 256;
+			if (y > 32767) y = 32767;
+			else if (y < -32768) y = -32768;
+			pcm[i] = (int16_t)y;
+		}
+		d->lev_q8 = (uint16_t)next;
+	}
+	uint8_t mode = rx_audio_profile;
+	if (mode >= 1u && mode <= 3u) {
+		int32_t lo = d->lp_lo, hi = d->lp_hi;
+		for (uint16_t i = 0; i < n; i++) {
+			int32_t x = pcm[i];
+			lo += ((x - lo) * 77) / 256;
+			hi += ((x - hi) * 166) / 256;
+			int32_t band = (mode == 1u) ? (hi - lo) : (mode == 2u) ? (x - hi) : lo;
+			int32_t y = x + (band / 2);
+			if (y > 32767) y = 32767;
+			else if (y < -32768) y = -32768;
+			pcm[i] = (int16_t)y;
+		}
+		d->lp_lo = lo;
+		d->lp_hi = hi;
+	}
+	uint32_t vol_q8 = rx_max_vol_q8();
+	if (vol_q8 < 256u) {
+		for (uint16_t i = 0; i < n; i++) {
+			pcm[i] = (int16_t)(((int32_t)pcm[i] * (int32_t)vol_q8) / 256);
+		}
+	}
+}
+
 #endif

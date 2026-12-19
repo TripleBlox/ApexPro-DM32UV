@@ -3,6 +3,11 @@
 // Microphone gain (mic_gain.h; docs/spec/radio-features.md 3.6)
 #include "radio/mic_gain.h"
 #include "dsp/miclimit.h"
+
+volatile uint8_t rx_audio_profile;
+volatile uint8_t rx_audio_leveling;
+volatile uint8_t rx_max_vol_att;
+volatile uint8_t keep_amp_warm_on;
 #if CONFIG_DMR
 #include "dmr/ambe/ambeVoice.h"
 #endif

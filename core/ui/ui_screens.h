@@ -32,6 +32,7 @@ typedef enum {
 	UI_BANNER_INFO,		// anything else ("Hotspot started by host. Back to stop.")
 	UI_BANNER_ZONE_OFFER,	// another radio offers a zone or channel: CONTEXT opens the offer
 	UI_BANNER_APRS_MESSAGE,	// APRS message addressed to us: CONTEXT opens the APRS messages screen
+	UI_BANNER_GPS_LOST,	// V2.10b Red GPS lost banner (20s initial, 60s on Back/hide, permanent on OK)
 } ui_banner_kind_t;
 
 typedef struct {
@@ -148,6 +149,38 @@ typedef struct {
 	bool knob_lock;		// the volume knob does nothing while the keys are locked (Knob when locked Off)
 	uint16_t auto_off_min;	// switch off after this long without use, 0 = never (Settings > Power saving)
 	uint16_t unread;	// unread messages
+	uint8_t softkey_idx;	// V2 APX Home 2-option scrollable bottom bar index
+	uint16_t clock_base_min; // V2 clock base minutes from midnight (0 = default 12:00)
+	bool dt_gps_fix;	// V2.1f Date & Time: pull from GPS fix
+	bool dt_gps_synced;	// V2.5a True once at least one GPS time fix has been received
+	bool dt_12h;		// V2.4 Date & Time: false = 24-hour, true = 12-hour (AM/PM)
+	int8_t dt_tz_offset;	// V2.1f Time Zone UTC offset (-12..+14)
+	uint16_t dt_year;	// V2.1f Year (default 2026)
+	uint8_t dt_month, dt_day, dt_hour, dt_min, dt_sec;
+	uint32_t dt_base_ms;	// V2.9a Shared monotonic reference for stabilized clock
+	bool menu_large;	// V2.0b Settings > Display > Menu: false = Quick access, true = Large text
+	bool batt_icon_only;	// V2.7a Settings > Display > Battery Icon: false = Percent, true = APX 4-seg Icon
+	uint8_t rx_profile;	// V2.20 Settings > Talk and listen > RX Profile: 0=Default, 1=Mid, 2=Treble, 3=Bass
+	bool rx_leveling;	// V2.20 Settings > Talk and listen > RX Leveling: DMR RX speaker AGC
+	uint8_t max_vol_att;	// V2.21 Settings > Talk and listen > Max volume: 0=Level 8 .. 7=Level 1, 8=Indoor, 9=Earpiece
+	bool keep_amp_warm;	// V2.21 Settings > Talk and listen > Keep amp warm: eliminates K1 speaker mic pop
+	uint8_t view_prog_mode;	// V2.10d APX View/Program icon: 0=off, 1=solid (View), 2=blinking 500ms (Program)
+	bool idiot_proof;	// V2.1a Idiot-proof Mode active (always false on power-on)
+	bool idiot_confirm;	// V2.1a Gray confirmation popup waiting for OK
+	bool idiot_prev_large;	// Saved large_text state before Idiot-proof Mode
+	bool idiot_pin_edit;	// Editing 4-digit Unlock PIN in Settings > Key lock
+	char idiot_pin[5];	// 4-digit Unlock PIN (default "1234")
+	uint8_t idiot_pin_len;	// Digits entered while editing PIN
+	uint8_t idiot_banner_kind; // 0 = none, 1 = orange "Menu locked", 2 = green "Idiot-proof off", 3 = orange "Wrong PIN"
+	uint32_t idiot_banner_until; // Auto-dismiss timestamp (ms)
+	bool idiot_unlock_prompt; // V2.4a Prompting for 4-digit Unlock PIN to exit Idiot-proof Mode
+	char idiot_unlock_buf[5]; // Typed unlock PIN digits
+	uint8_t idiot_unlock_len;
+	bool ip_lock_chan;	// V2.5a Idiot-proof settings: false=Unlocked, true=Locked
+	bool ip_unlock_side;	// V2.5a false=Locked, true=Unlocked
+	bool ip_unlock_menubar;	// V2.5a false=Locked, true=Unlocked
+	bool ip_unlock_p1p2;	// V2.5a false=Locked, true=Unlocked
+	bool ip_lock_emerg;	// V2.5a false=Unlocked, true=Locked
 	const char *home_hint;	// the hint for Home's idle state, built from the board's keys ("OK Menu *Quick #Joe")
 	ui_banner_t banner;
 #if CONFIG_DUAL_WATCH

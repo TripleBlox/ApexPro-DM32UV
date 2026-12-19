@@ -9,6 +9,13 @@
 #define UI_SVC_H
 
 #include <stdint.h>
+
+// V2.7: Persist APX Date & Time (GPS fix, 12h/24h, UTC offset), Menu layout, and Idiot-proof settings in flash
+#include <stdbool.h>
+void ui_svc_apx_load(uint8_t *flags0, int8_t *tz_offset, uint8_t *ip_flags);
+void ui_svc_apx_save(uint8_t flags0, int8_t tz_offset, uint8_t ip_flags);
+void ui_svc_apx_audio_load(uint8_t *max_vol_att, bool *keep_amp_warm);
+void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm);
 #include <stdbool.h>
 #include <stddef.h>
 #include "config.h"
@@ -215,8 +222,9 @@ bool ui_svc_t3_cli(uint32_t gw, char *out, size_t len);
 #endif
 
 // --- Beeps (radio-features): the radio sounds key beeps only when its key_beep setting is on ---
-typedef enum { UI_BEEP_KEY, UI_BEEP_ERROR, UI_BEEP_MESSAGE, UI_BEEP_BATTERY_LOW, UI_BEEP_CALL_ALERT } ui_beep_t;
+typedef enum { UI_BEEP_KEY, UI_BEEP_ERROR, UI_BEEP_MESSAGE, UI_BEEP_BATTERY_LOW, UI_BEEP_CALL_ALERT, UI_BEEP_TX_DENY } ui_beep_t;
 void ui_svc_beep(uint8_t beep);
+void ui_svc_call_alert_led(bool active);
 // --- Vibration (radio-features 4.1): a pattern on the board's motor; the UI asks only when Settings > Sound >
 // Vibrate is on. Weak no-op without CONFIG_VIBRATE ---
 typedef enum { UI_VIBE_MESSAGE, UI_VIBE_CALL, UI_VIBE_EMERGENCY } ui_vibe_t;
@@ -408,7 +416,7 @@ bool ui_svc_zone_offer_import(uint32_t serial, uint16_t zone);
 typedef enum {
 	UI_SET_KEY_TONES, UI_SET_TONE_VOLUME, UI_SET_TALK_PERMIT, UI_SET_VOICE_PROMPTS, UI_SET_MESSAGE_TONE,
 	UI_SET_BRIGHTNESS, UI_SET_BACKLIGHT_S, UI_SET_THEME, UI_SET_LARGE_TEXT, UI_SET_HINTS,
-	UI_SET_REPLY_S, UI_SET_TOT_S, UI_SET_SQUELCH, UI_SET_MIC_GAIN, UI_SET_HEAR_ALL_DEFAULT, UI_SET_ALIAS_SHOW,
+	UI_SET_REPLY_S, UI_SET_TOT_S, UI_SET_BCL, UI_SET_SQUELCH, UI_SET_MIC_GAIN, UI_SET_HEAR_ALL_DEFAULT, UI_SET_ALIAS_SHOW,
 	UI_SET_AUTO_LOCK_S, UI_SET_PTT_LOCKED,
 	UI_SET_GPS, UI_SET_POS_FORMAT, UI_SET_POS_SEND_S, UI_SET_POS_REPLY,
 	UI_SET_HOTSPOT_AUTO, UI_SET_CHECK_REPLY, UI_SET_ALERT_ANSWER,

@@ -262,6 +262,10 @@ typedef struct {
 	// DMR AES: the end of the MI positions reserved for our overs (dmrAesSeq_t, dmr-voice.md 5.1; appended: an older
 	// record reads 0, no position yet). A restart starts here, past every position sent
 	uint32_t aes_mi_res;
+	// V2.21: APX UI & audio preferences (appended: older records read 0 = safe defaults)
+	// [0]: b0=batt_icon_only, b2:1=rx_profile (0..3), b3=rx_leveling, b4=keep_amp_warm
+	// [1]: max_vol_att (0=Level 8 full .. 7=Level 1, 8=Indoor, 9=Earpiece)
+	uint8_t apx_ext[4];
 } settings_t;
 
 // Pages: settings_t is stored as records of SETTINGS_PAGE_BYTES each (settings-store.md 2.1). Only the pages its size

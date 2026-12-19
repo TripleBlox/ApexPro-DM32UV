@@ -604,6 +604,8 @@ static int text_w(const font_t *f, const char *s)
 }
 #endif
 
+static bool text_italic;
+
 static int text(const font_t *f, int x, int y, const char *s, color_t fg, bool opaque, color_t bg)
 {
 	char first[ALT_TEXT_MAX];
@@ -664,7 +666,8 @@ static int text(const font_t *f, int x, int y, const char *s, color_t fg, bool o
 #else
 					unsigned a = (g[col >> 3] & (0x80u >> (col & 7))) ? 3u : 0;
 #endif
-					int xx = px + col;
+					int shear = text_italic ? (f->h - 1 - (top + r)) / 5 : 0;
+					int xx = px + col + shear;
 					if (a == 0 || xx < clip_x0 || xx >= clip_x1)
 						continue;
 #if CONFIG_FONT_AA
@@ -707,7 +710,8 @@ static int text(const font_t *f, int x, int y, const char *s, color_t fg, bool o
 #else
 				unsigned a = (g[col >> 3] & (0x80u >> (col & 7))) ? 3u : 0;
 #endif
-				int xx = px + col;
+				int shear = text_italic ? (f->h - 1 - (top + r)) / 5 : 0;
+				int xx = px + col + shear;
 				if (a == 0 || xx < clip_x0 || xx >= clip_x1)
 					continue;
 #if CONFIG_FONT_AA
@@ -733,6 +737,14 @@ static int text(const font_t *f, int x, int y, const char *s, color_t fg, bool o
 int gfx_text(const font_t *f, int x, int y, const char *s, color_t fg)
 {
 	return text(f, x, y, s, fg, false, 0);
+}
+
+int gfx_text_italic(const font_t *f, int x, int y, const char *s, color_t fg)
+{
+	text_italic = true;
+	int r = text(f, x, y, s, fg, false, 0);
+	text_italic = false;
+	return r;
 }
 
 int gfx_text_bg(const font_t *f, int x, int y, const char *s, color_t fg, color_t bg)

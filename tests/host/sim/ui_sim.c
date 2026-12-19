@@ -427,7 +427,7 @@ static const struct {
 	const char *const *names;
 } maps[SIM_MAP_COUNT] = {
 	{ map_k, sizeof map_k / sizeof map_k[0], CAP_KEYPAD | CAP_ENCODER | CAP_DMR, side_k, 3, side_names },	// the DM-1701 has the channel knob
-	{ map_m, sizeof map_m / sizeof map_m[0], CAP_KEYPAD | CAP_DMR, side_m, 2, side_names },
+	{ map_m, sizeof map_m / sizeof map_m[0], CAP_KEYPAD | CAP_ENCODER | CAP_DMR, side_m, 2, side_names },
 	{ map_v, sizeof map_v / sizeof map_v[0], CAP_KEYPAD | CAP_ENCODER | CAP_DMR, side_m, 2, side_names },
 	{ map_f, sizeof map_f / sizeof map_f[0], CAP_ENCODER | CAP_DMR, NULL, 0, NULL },
 	{ map_p, sizeof map_p / sizeof map_p[0], CAP_ENCODER | CAP_DMR, side_k, 3, side_names_p },
@@ -2423,9 +2423,9 @@ bool ui_svc_position(ui_position_t *out)
 	memset(out, 0, sizeof(*out));
 	out->fix = sim_gps != SIM_GPS_SEARCH;
 	out->sats = 9;
-	out->lat_e7 = 423601000;
-	out->lon_e7 = -710589000;
-	out->alt_m = 43;
+	out->lat_e7 = 340522350;	// Los Angeles, CA (34.052235 N)
+	out->lon_e7 = -1182436830;	// Los Angeles, CA (118.243683 W)
+	out->alt_m = 89;
 	out->alt_ok = true;
 	out->mode = 3;
 	out->in_view = SIM_SATS;
@@ -2810,9 +2810,10 @@ void sim_reset(const sim_geom_t *g, sim_map_t map)
 	board.side_keys = maps[map].side;
 	board.side_key_names = maps[map].names;
 	board.side_key_count = maps[map].side_n;
-	board.caps = maps[map].caps;
-	board.gps = NULL;
-	sim_gps = SIM_GPS_NONE;
+	board.caps = maps[map].caps | CAP_GPS;
+	board.gps = &sim_gps_hal;
+	sim_gps = SIM_GPS_FIX;
+	ui_svc_setting_set(UI_SET_GPS, 1);
 	board.bands = bands;
 	board.band_count = sizeof bands / sizeof bands[0];
 	board.power_count = sizeof power_names / sizeof power_names[0];

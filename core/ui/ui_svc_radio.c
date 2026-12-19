@@ -441,11 +441,19 @@ bool ui_svc_vfo_get(uint8_t index, channel_t *out)
 #endif
 
 #if CONFIG_BEEP
+void radio_set_call_alert_led(bool active);
+
+void ui_svc_call_alert_led(bool active)
+{
+	radio_set_call_alert_led(active);
+}
+
 void ui_svc_beep(uint8_t beep)
 {
 	static const uint8_t map[] = {
 		[UI_BEEP_KEY] = BEEP_KEY, [UI_BEEP_ERROR] = BEEP_ERROR, [UI_BEEP_MESSAGE] = BEEP_MESSAGE,
 		[UI_BEEP_BATTERY_LOW] = BEEP_BATTERY_LOW, [UI_BEEP_CALL_ALERT] = BEEP_CALL_ALERT,
+		[UI_BEEP_TX_DENY] = BEEP_TX_DENY,
 	};
 	radio_req_beep(beep < sizeof map ? map[beep] : BEEP_KEY);
 }
@@ -559,6 +567,9 @@ void ui_svc_apply(uint8_t id, int32_t value)
 		break;
 	case UI_SET_TOT_S:
 		rs.tot_s = v16;
+		break;
+	case UI_SET_BCL:
+		rs.bcl = (uint8_t)(v16 <= 2 ? v16 : 0);
 		break;
 #if CONFIG_BCAST_FM
 	case UI_SET_BCAST_STEP:

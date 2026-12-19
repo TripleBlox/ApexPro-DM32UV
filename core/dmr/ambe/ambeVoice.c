@@ -70,6 +70,7 @@ static uint16_t mic_gain_q8 = MICLIMIT_UNITY;	// ambeVoiceSetMicGainQ8: the mic 
 static miclimit_t cb_limit;		// its limiter (audio callback)
 static miclimit_t cb_spk_limit;		// decoded voice's gain on the speaker (spk_gain_q8; audio callback)
 static volatile uint16_t spk_gain_q8 = MICLIMIT_UNITY;	// ambeVoiceSetSpkGainQ8
+static rx_audio_dsp_t cb_rx_dsp;	// V3.0: DMR RX Leveling + RX Profile EQ + Max Volume (speaker only)
 static bool test_signal;		// ambeVoiceSetTestSignal
 
 #if CONFIG_SIG_TONES
@@ -333,8 +334,10 @@ static void decode(const uint8_t bits[VOCODER_BITS], int16_t *spk)
 	if (cb_dec_fresh) {
 		cb_dec_fresh = false;
 		voc->reset();
+		rx_audio_dsp_reset(&cb_rx_dsp);
 	}
 	voc->decode(bits, spk);
+	rx_audio_dsp_block(&cb_rx_dsp, spk, AUDIO_BLOCK_SAMPLES);
 }
 
 static void conceal(int16_t *spk)

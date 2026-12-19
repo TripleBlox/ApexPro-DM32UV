@@ -656,6 +656,9 @@ bool ui_notify(const ui_event_t *ev)
 // also hold (" de " in Spanish)
 static const char *name_mark;
 
+static uint32_t gps_lost_repop_ms;
+static bool gps_lost_dismissed;
+
 static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, const char *text)
 {
 	ui_banner_t *b = &ui_st.banner;
@@ -665,7 +668,8 @@ static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, cons
 	b->kind = kind;
 	b->warn = warn;
 	b->id = id;
-	b->hold = kind == UI_BANNER_ZONE_OFFER;	// the offer is the user's to answer, not to miss
+	b->hold = kind == UI_BANNER_ZONE_OFFER || kind == UI_BANNER_CALL_ALERT || kind == UI_BANNER_PRIVATE ||
+		  kind == UI_BANNER_GPS_LOST;	// user must dismiss
 	b->until_ms = now + BANNER_MS;
 	strncpy(b->title, title, sizeof b->title - 1);
 	b->title[sizeof b->title - 1] = 0;
@@ -740,19 +744,33 @@ static void handle_event(const ui_event_t *ev)
 				TR(MSG_BANNER_NOT_DELIVERED, "Not delivered: send again"));
 		}
 		break;
-	case UI_EV_CALL_ALERT:
-		sb_str(&b, TR(ALERT_BANNER_FROM, "Call alert from "));
-		station(&b, ev);
-		banner(UI_BANNER_CALL_ALERT, false, ev->id, title, TR(HINT_PTT_REPLIES, "PTT replies"));
+	case UI_EV_CALL_ALERT: {
+		char who[48];
+		sbuf_t wb;
+		sb_init(&wb, who, sizeof who);
+		if (ev->name[0] != 0) {
+			sb_str(&wb, ev->name);
+			sb_chr(&wb, ' ');
+		}
+		sb_u32(&wb, ev->id, 1);
+		banner(UI_BANNER_CALL_ALERT, false, ev->id, "Call Alert", who);
 		ui_svc_beep(UI_BEEP_CALL_ALERT);	// always: a page that rings nowhere is missed (no setting of its own)
 		vibrate(UI_VIBE_CALL);
 		break;
-	case UI_EV_PRIVATE_CALL:
-		sb_str(&b, TR(CALL_BANNER_PRIVATE_FROM, "Private call from "));
-		station(&b, ev);
-		banner(UI_BANNER_PRIVATE, false, ev->id, title, TR(HINT_PTT_REPLIES, "PTT replies"));
+	}
+	case UI_EV_PRIVATE_CALL: {
+		char who[48];
+		sbuf_t wb;
+		sb_init(&wb, who, sizeof who);
+		if (ev->name[0] != 0) {
+			sb_str(&wb, ev->name);
+			sb_chr(&wb, ' ');
+		}
+		sb_u32(&wb, ev->id, 1);
+		banner(UI_BANNER_PRIVATE, false, ev->id, "Private Call", who);
 		vibrate(UI_VIBE_CALL);
 		break;
+	}
 	case UI_EV_RADIO_CHECK:
 		station(&b, ev);
 		if (ev->ok) {
@@ -1221,6 +1239,93 @@ bool ui_talk_step(int dir)
 }
 #endif
 
+static void home_softkey_run(uint8_t idx, bool hold)
+{
+	switch (idx % 12u) {
+	case 0:	// Zone
+		ui_push(SCR_ZONES, 0);
+		break;
+	case 1:	// Chan
+		ui_push(SCR_CHANNELS, 0);
+		break;
+	case 2:	// Pwr (cycle through power levels)
+		radio_req_power(1);
+		break;
+	case 3:	// FPP: short press = Quick Settings, long press = Channel Settings
+		if (hold && ui_view()->channel_number > 0)
+			ui_push(SCR_CHANNEL, ui_view()->channel_number);
+		else
+			ui_push(SCR_QUICK, 0);
+		break;
+	case 4: { // Emg (activate / cancel emergency)
+		bool on = ui_svc_emergency_active();
+		if (!on && ui_view()->ch.rx_only) {
+			ui_svc_beep(UI_BEEP_TX_DENY);
+			banner(UI_BANNER_INFO, true, 0, "Can't transmit", NULL);
+		} else if (!(ui_svc_features() & UI_FEAT_EMERGENCY))
+			ui_toast(TR(WHY_EMERGENCY_NOT_IN_BUILD, "Emergency: not in this build"));
+		else if (!ui_svc_emergency(!on))
+			ui_toast(TR(EMERG_WHY_NEEDS_DMR_AND_ID, "Emergency needs a DMR channel and ID"));
+		else
+			ui_toast(!on ? TR(EMERG_TOAST_SENT, "EMERGENCY sent: hold again to cancel") :
+				TR(EMERG_TOAST_CANCELED, "Emergency canceled"));
+		break;
+	}
+	case 5:	// SMS (Messages)
+		ui_push(SCR_MESSAGES, 0);
+		break;
+	case 6:	// Scan (toggle)
+		ui_st.scanning = !ui_st.scanning;
+		ui_svc_scan(ui_st.scanning);
+		ui_toast(ui_st.scanning ? TR(SCAN_TOAST_STARTED, "Scan started") : TR(SCAN_TOAST_STOPPED, "Scan stopped"));
+		break;
+	case 7:	// Skip (scan skip)
+		ui_scan_skip();
+		break;
+	case 8:	// GPS (Position)
+		ui_push(SCR_GPS, 0);
+		break;
+	case 9:	// Tone (Sound settings page)
+		ui_push(SCR_GROUP, 0);
+		break;
+	case 10: { // Thme (cycle Light -> Dark -> High contrast -> Night)
+		static const uint8_t order[4] = {
+			UI_THEME_LIGHT, UI_THEME_DARK, UI_THEME_HIGH_CONTRAST, UI_THEME_NIGHT
+		};
+		static const char *const names[4] = {
+			"Theme: Light", "Theme: Dark", "Theme: High contrast", "Theme: Night"
+		};
+		int16_t cur = ui_svc_setting_get(UI_SET_THEME);
+		uint8_t next = 0;
+		for (uint8_t i = 0; i < 4; i++) {
+			if (order[i] == (uint8_t)cur) {
+				next = (uint8_t)((i + 1u) % 4u);
+				break;
+			}
+		}
+		ui_svc_setting_set(UI_SET_THEME, order[next]);
+		ui_theme_set(order[next]);
+		ui_toast(names[next]);
+		break;
+	}
+	case 11: { // Brtns: cycle brightness down by 10% increments and wrap 10 -> 100
+		int16_t cur = ui_svc_setting_get(UI_SET_BRIGHTNESS);
+		if (cur <= 0) cur = 100;
+		int16_t next = (cur <= 10) ? 100 : (int16_t)(((cur - 1) / 10) * 10);
+		ui_svc_setting_set(UI_SET_BRIGHTNESS, next);
+		ui_st.brightness = (uint8_t)next;
+		static char bmsg[24];
+		sbuf_t bb;
+		sb_init(&bb, bmsg, sizeof bmsg);
+		sb_str(&bb, "Brightness: ");
+		sb_u32(&bb, (uint32_t)next, 1);
+		sb_chr(&bb, '%');
+		ui_toast(bmsg);
+		break;
+	}
+	}
+}
+
 bool ui_home_key(const input_event_t *ev)
 {
 #if CONFIG_DUAL_WATCH
@@ -1232,17 +1337,17 @@ bool ui_home_key(const input_event_t *ev)
 	if (is_nav(ev)) {
 		if (ui_st.entry)
 			entry_cancel();
-		// Settings > Keys > Up/Down on Home: the channel (default), the zone, or the talk target (DMR channels). The
-		// arrow keys only: the channel knob always steps the channel, so the two can do different jobs (#25)
-		bool arrows = ev->action != ACT_ENC_STEP;
-		if (arrows && !view->vfo && ui_st.updown == 1) {
-			zone_step(nav_dir(ev));
+		// V2.1e: Up advances scrolling menu bar 2 items right, Down 2 items left; channel knob still steps channels
+		if (ev->action == ACT_NAV_UP) {
+			ui_st.softkey_idx = (uint8_t)((ui_st.softkey_idx + 2u) % 12u);
+			dirty = true;
 			return true;
 		}
-#if CONFIG_DMR
-		if (arrows && !view->vfo && ui_st.updown == 2 && view->ch.mode == RADIO_MODE_DMR && ui_talk_step(nav_dir(ev)))
+		if (ev->action == ACT_NAV_DOWN) {
+			ui_st.softkey_idx = (uint8_t)((ui_st.softkey_idx + 10u) % 12u);
+			dirty = true;
 			return true;
-#endif
+		}
 		for (int i = steps(ev); i > 0; i--) {
 			if (view->vfo)
 				radio_req_vfo_step(nav_dir(ev));
@@ -1288,7 +1393,12 @@ bool ui_home_key(const input_event_t *ev)
 	case ACT_SELECT:
 		if (ui_st.entry)
 			entry_commit();
-		else
+		else if (ui_st.banner.kind == UI_BANNER_GPS_LOST) {
+			ui_st.banner.kind = UI_BANNER_NONE;
+			gps_lost_dismissed = true;
+		} else if (ui_st.banner.kind == UI_BANNER_CALL_ALERT || ui_st.banner.kind == UI_BANNER_PRIVATE) {
+			ui_st.banner.kind = UI_BANNER_NONE;
+		} else
 			ui_push(SCR_HUB, 0);
 		return true;
 	case ACT_BACK:
@@ -1300,6 +1410,8 @@ bool ui_home_key(const input_event_t *ev)
 			else
 				ui_st.entry_digits[ui_st.entry_len] = 0;
 		} else if (ui_st.banner.kind != UI_BANNER_NONE) {
+			if (ui_st.banner.kind == UI_BANNER_GPS_LOST)
+				gps_lost_repop_ms = now ? now : 1;
 			ui_st.banner.kind = UI_BANNER_NONE;
 		} else if (ui_st.scanning) {
 			ui_svc_scan(false);
@@ -1328,7 +1440,7 @@ bool ui_home_key(const input_event_t *ev)
 		dirty = true;
 		return true;
 	case ACT_QUICK:
-		ui_push(SCR_QUICK, 0);
+		// V2.1c: short press * does nothing on Home (long press * still locks/unlocks keypad)
 		return true;
 	case ACT_CONTEXT:
 		if (ui_st.entry)
@@ -1343,12 +1455,17 @@ bool ui_home_key(const input_event_t *ev)
 			open_caller_actions();
 		return true;
 	case ACT_USER_1:
-	case ACT_USER_4:
-		zone_step(ev->action == ACT_USER_4 ? 1 : -1);	// "Zone picker" side keys
-		return true;
 	case ACT_NAV_LEFT:
+		// V2.13e: P1 opens left softkey (short or long press, e.g. FPP short=Quick, long=Channel)
+		home_softkey_run(ui_st.softkey_idx, ev->gesture == GESTURE_LONG);
+		return true;
+	case ACT_USER_4:
 	case ACT_NAV_RIGHT:
-		zone_step(ev->action == ACT_NAV_RIGHT ? 1 : -1);	// the arrow keys left of the menus: Home steps the zone
+		// V2.13e: P2 opens right softkey (short or long press)
+		home_softkey_run((uint8_t)((ui_st.softkey_idx + 1u) % 12u), ev->gesture == GESTURE_LONG);
+		return true;
+	case ACT_QUICK_OPEN:
+		ui_push(SCR_QUICK, 0);
 		return true;
 	case ACT_USER_3:
 		radio_req_power(1);	// power cycle (information-architecture.md 7.1)
@@ -1904,7 +2021,7 @@ bool ui_emergency_key(const input_event_t *ev)
 {
 	if (ev->gesture != GESTURE_PRESS)
 		return false;
-	if (ev->action == ACT_SELECT) {
+	if (ev->action == ACT_SELECT || ev->action == ACT_BACK) {
 		ui_svc_emergency_dismiss();
 		ui_pop();
 		ui_toast(TR(EMERG_TOAST_ACKNOWLEDGED, "Emergency acknowledged"));
@@ -2009,6 +2126,19 @@ static inline __attribute__((always_inline)) bool list_key(const ui_scr_def_t *d
 					return true;
 				}
 			}
+		} else if (dg >= 1 && (uint16_t)(dg - 1) < n) {
+			// V2.5a: keypad 1-9 jumps focus; if it's a sub-page action (no value, e.g. My Radio), open it directly
+			uint16_t idx = (uint16_t)(dg - 1);
+			f->focus = idx;
+			update_focus_target();
+			ui_item_t it;
+			it.label[0] = it.value[0] = 0;
+			it.num = 0;
+			it.flags = 0;
+			list_item(d, idx, &it);
+			if (it.value[0] == '\0' && d->select != NULL)
+				d->select(idx, false);
+			return true;
 		}
 		ui_toast(TR(LIST_TOAST_NO_ITEM_NUMBER, "No item with that number"));
 		return true;
@@ -2134,6 +2264,26 @@ void ui_app_init(void)
 	};
 	for (uint8_t i = 0; i < sizeof ui_ids; i++)
 		ui_apply_setting(ui_ids[i], ui_svc_setting_get(ui_ids[i]));
+	// V2.7: Load persisted Date & Time (GPS fix, 12h/24h, Time Zone), Menu layout, and Idiot-proof settings
+	{
+		uint8_t f0 = 0, ipf = 0;
+		int8_t tz = 0;
+		ui_svc_apx_load(&f0, &tz, &ipf);
+		ui_st.dt_gps_fix = (f0 & 0x01u) != 0;
+		ui_st.dt_12h = (f0 & 0x02u) != 0;
+		ui_st.menu_large = (f0 & 0x04u) != 0;
+		ui_st.batt_icon_only = (f0 & 0x08u) != 0;
+		ui_st.rx_profile = (uint8_t)((f0 >> 4) & 0x03u);
+		ui_st.rx_leveling = (f0 & 0x40u) != 0;
+		ui_svc_apx_audio_load(&ui_st.max_vol_att, &ui_st.keep_amp_warm);
+		if (tz >= -12 && tz <= 14)
+			ui_st.dt_tz_offset = tz;
+		ui_st.ip_lock_chan = (ipf & 0x01u) != 0;
+		ui_st.ip_unlock_side = (ipf & 0x02u) != 0;
+		ui_st.ip_unlock_menubar = (ipf & 0x04u) != 0;
+		ui_st.ip_unlock_p1p2 = (ipf & 0x08u) != 0;
+		ui_st.ip_lock_emerg = (ipf & 0x10u) != 0;
+	}
 	lock_armed = false;
 	knob_last = -1;
 	ptt_held = false;
@@ -2213,7 +2363,7 @@ void ui_apply_setting(uint8_t id, int32_t v)
 		break;
 	case UI_SET_UPDOWN_HOME: ui_st.updown = (uint8_t)(v >= 0 && v <= 2 ? v : 0); break;
 	case UI_SET_LABEL_FIRST: ui_st.label_first = v != 0; break;
-	case UI_SET_LOW_BATTERY: ui_st.low_batt_pct = (uint8_t)(v >= 0 && v <= 50 ? v : 15); batt_warned = false; break;
+	case UI_SET_LOW_BATTERY: ui_st.low_batt_pct = (uint8_t)(v >= 0 && v <= 90 ? v : 15); batt_warned = false; break;
 	case UI_SET_AUTO_OFF_MIN: ui_st.auto_off_min = clamp_u16(v); off_warned = false; break;
 	case UI_SET_PTT_LOCKED:
 		ui_st.ptt_locked = v != 0;
@@ -2252,7 +2402,10 @@ static bool emergency_key(const input_event_t *ev)
 	if (ev->action != ACT_EMERGENCY || ev->gesture != GESTURE_LONG)
 		return false;
 	bool on = ui_svc_emergency_active();	// the radio core's state: a cancel over the debug link counts too
-	if (!(ui_svc_features() & UI_FEAT_EMERGENCY)) {
+	if (!on && ui_view()->ch.rx_only) {
+		ui_svc_beep(UI_BEEP_TX_DENY);
+		banner(UI_BANNER_INFO, true, 0, "Can't transmit", NULL);
+	} else if (!(ui_svc_features() & UI_FEAT_EMERGENCY)) {
 		ui_toast(TR(WHY_EMERGENCY_NOT_IN_BUILD, "Emergency: not in this build"));
 	} else if (!ui_svc_emergency(!on)) {
 		ui_toast(TR(EMERG_WHY_NEEDS_DMR_AND_ID, "Emergency needs a DMR channel and ID"));
@@ -2297,12 +2450,16 @@ void ui_app_key(const input_event_t *ev)
 	if (radio_view != NULL)
 		view = ui_dual_view(radio_view);
 #endif
-	// A programmed home key (P1, P2: board.home_keys): its function on Home, its arrow everywhere else. Home is the
-	// bottom of the stack, not while a frequency is typed there
+	// A programmed home key (P1, P2: board.home_keys): on DM-32 Home (sp == 0 && !entry), P1/P2 ALWAYS drive
+	// the bottom scrolling menu bar directly, disabling any other P1/P2 assignment
 	input_event_t home_ev;
 	if (ev->action >= ACT_HOME_KEY_1 && ev->action <= ACT_HOME_KEY_4) {
 		home_ev = *ev;
-		home_ev.action = ui_svc_home_key(ev->action, ev->gesture, sp == 0 && !ui_st.entry);
+		if (sp == 0 && !ui_st.entry && (ev->action == ACT_HOME_KEY_1 || ev->action == ACT_HOME_KEY_2)) {
+			home_ev.action = (ev->action == ACT_HOME_KEY_1) ? ACT_NAV_LEFT : ACT_NAV_RIGHT;
+		} else {
+			home_ev.action = ui_svc_home_key(ev->action, ev->gesture, sp == 0 && !ui_st.entry);
+		}
 		if (home_ev.action == ACT_NONE)
 			return;
 		ev = &home_ev;
@@ -2335,6 +2492,160 @@ void ui_app_key(const input_event_t *ev)
 		ptt_held = ev->gesture == GESTURE_DOWN;	// PTT sends only DOWN and UP (raw edges)
 	if (ev->action == ACT_PTT || ev->action == ACT_MONITOR || ev->action == ACT_TONE_BURST)
 		return;		// the input layer already sent these to the radio
+	// V2.1a: Idiot-proof Mode confirmation popup, PIN editing, lock interception, and banner dismiss
+	if (ui_st.idiot_confirm) {
+		if (ev->gesture == GESTURE_PRESS) {
+			if (ev->action == ACT_SELECT) {
+				ui_st.idiot_confirm = false;
+				ui_st.idiot_prev_large = ui_st.large_text;
+				ui_st.large_text = true;
+				ui_st.idiot_proof = true;
+				sp = 0;
+				dirty = true;
+			} else if (ev->action == ACT_BACK) {
+				ui_st.idiot_confirm = false;
+				dirty = true;
+			}
+		}
+		return;
+	}
+	if (ui_st.idiot_pin_edit) {
+		int d = digit_of(ev);
+		if (d >= 0 && ev->gesture == GESTURE_PRESS) {
+			if (ui_st.idiot_pin_len == 0)
+				strcpy(ui_st.idiot_pin, "____");
+			ui_st.idiot_pin[ui_st.idiot_pin_len++] = (char)('0' + d);
+			ui_st.idiot_pin[4] = 0;
+			if (ui_st.idiot_pin_len >= 4) {
+				ui_st.idiot_pin_edit = false;
+				ui_toast("Unlock PIN saved");
+			}
+			dirty = true;
+			return;
+		}
+		if (ev->gesture == GESTURE_PRESS && (ev->action == ACT_BACK || ev->action == ACT_SELECT)) {
+			if (ui_st.idiot_pin_len < 4)
+				strcpy(ui_st.idiot_pin, "1234");
+			ui_st.idiot_pin_edit = false;
+			dirty = true;
+			return;
+		}
+		return;
+	}
+	if (ui_st.idiot_banner_kind == 2 && ev->gesture == GESTURE_PRESS &&
+	    (ev->action == ACT_SELECT || ev->action == ACT_BACK)) {
+		ui_st.idiot_banner_kind = 0;
+		dirty = true;
+		return;
+	}
+	if (ui_st.idiot_unlock_prompt) {
+		int d = digit_of(ev);
+		if (d >= 0 && ev->gesture == GESTURE_PRESS) {
+			if (ui_st.idiot_unlock_len < 4) {
+				ui_st.idiot_unlock_buf[ui_st.idiot_unlock_len++] = (char)('0' + d);
+				ui_st.idiot_unlock_buf[ui_st.idiot_unlock_len] = 0;
+			}
+			if (ui_st.idiot_unlock_len == 4) {
+				const char *pin = ui_st.idiot_pin[0] ? ui_st.idiot_pin : "1234";
+				ui_st.idiot_unlock_prompt = false;
+				ui_st.idiot_unlock_len = 0;
+				if (strcmp(ui_st.idiot_unlock_buf, pin) == 0) {
+					ui_st.idiot_proof = false;
+					ui_st.large_text = ui_st.idiot_prev_large;
+					ui_st.idiot_banner_kind = 2;	// green "Idiot-proof off"
+					ui_st.idiot_banner_until = now + 2000u;
+				} else {
+					ui_svc_beep(UI_BEEP_ERROR);
+					ui_st.idiot_banner_kind = 3;	// orange "Wrong PIN"
+					ui_st.idiot_banner_until = now + 2000u;
+				}
+			}
+			dirty = true;
+			return;
+		}
+		if (ev->gesture == GESTURE_PRESS && ev->action == ACT_BACK) {
+			ui_st.idiot_unlock_prompt = false;
+			ui_st.idiot_unlock_len = 0;
+			dirty = true;
+		}
+		return;
+	}
+	if (ui_st.idiot_proof) {
+		// Regardless of customization, OK/Back always acknowledges/hides any active banner or emergency popup
+		if (ev->gesture == GESTURE_PRESS && (ev->action == ACT_SELECT || ev->action == ACT_BACK)) {
+			if (stack[sp].scr == SCR_EMERGENCY) {
+				ui_svc_emergency_dismiss();
+				ui_pop();
+				ui_toast(TR(EMERG_TOAST_ACKNOWLEDGED, "Emergency acknowledged"));
+				return;
+			}
+			if (ui_st.banner.kind != UI_BANNER_NONE) {
+				if (ui_st.banner.kind == UI_BANNER_GPS_LOST) {
+					if (ev->action == ACT_SELECT)
+						gps_lost_dismissed = true;
+					else
+						gps_lost_repop_ms = now ? now : 1;
+				}
+				ui_st.banner.kind = UI_BANNER_NONE;
+				dirty = true;
+				return;
+			}
+			if (ui_st.idiot_banner_kind != 0) {
+				ui_st.idiot_banner_kind = 0;
+				dirty = true;
+				return;
+			}
+		}
+		if (ev->action == ACT_EMERGENCY) {
+			if (!ui_st.ip_lock_emerg)
+				emergency_key(ev);
+			return;
+		}
+		if (ev->action == ACT_ENC_STEP) {
+			if (!ui_st.ip_lock_chan) {
+				for (int i = steps(ev); i > 0; i--)
+					radio_req_channel_step(nav_dir(ev));
+			} else if (ev->gesture == GESTURE_PRESS) {
+				ui_svc_beep(UI_BEEP_TX_DENY);
+				ui_st.idiot_banner_kind = 1;
+				ui_st.idiot_banner_until = now + 2000u;
+				dirty = true;
+			}
+			return;
+		}
+		if ((ev->action == ACT_NAV_UP || ev->action == ACT_NAV_DOWN) && ui_st.ip_unlock_menubar && ev->gesture == GESTURE_PRESS) {
+			ui_st.softkey_idx = (uint8_t)((ui_st.softkey_idx + (ev->action == ACT_NAV_UP ? 2u : 10u)) % 12u);
+			dirty = true;
+			return;
+		}
+		if ((ev->action == ACT_NAV_LEFT || ev->action == ACT_NAV_RIGHT || ev->action == ACT_USER_1 || ev->action == ACT_USER_4) &&
+		    (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG)) {
+			bool right = (ev->action == ACT_NAV_RIGHT || ev->action == ACT_USER_4);
+			uint8_t item = (uint8_t)((ui_st.softkey_idx + (right ? 1u : 0u)) % 12u);
+			if (ui_st.ip_unlock_p1p2 || (item == 4u && !ui_st.ip_lock_emerg)) {
+				home_softkey_run(item, ev->gesture == GESTURE_LONG);
+				return;
+			}
+		}
+		if ((ev->action == ACT_USER_2 || ev->action == ACT_USER_3 || ev->action == ACT_AB) && ui_st.ip_unlock_side) {
+			// Allow unlocked side keys to pass through
+		} else if (ev->action == ACT_QUICK && ev->gesture == GESTURE_LONG) {
+			ui_st.idiot_unlock_prompt = true;
+			ui_st.idiot_unlock_len = 0;
+			ui_st.idiot_unlock_buf[0] = 0;
+			ui_st.idiot_banner_kind = 0;
+			dirty = true;
+			return;
+		} else {
+			if (ev->gesture == GESTURE_PRESS) {
+				ui_svc_beep(UI_BEEP_TX_DENY);
+				ui_st.idiot_banner_kind = 1;	// orange "Menu locked"
+				ui_st.idiot_banner_until = now + 2000u;
+				dirty = true;
+			}
+			return;
+		}
+	}
 	// While PTT keys the radio the digit keys do nothing: no Find, channel entry or speed dial under the TX screen.
 	// On FM with DTMF the input task gives them (and * and #) to the radio core instead and they never get here
 	// (radio-features.md 3.7). A transmission the radio starts by itself (an APRS beacon) leaves them alone: the user
@@ -2854,6 +3165,134 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 	if (ui_st.banner.kind != UI_BANNER_NONE && !ui_st.banner.hold && (int32_t)(now - ui_st.banner.until_ms) >= 0) {
 		ui_st.banner.kind = UI_BANNER_NONE;
 		dirty = true;
+	}
+	if (ui_st.idiot_banner_kind != 0 && (int32_t)(now - ui_st.idiot_banner_until) >= 0) {
+		ui_st.idiot_banner_kind = 0;
+		dirty = true;
+	}
+	// V2.9a: Stabilized GPS UTC time sync when Date & Time > GPS fix is enabled
+	static uint32_t gps_clk_ms;
+	static uint32_t last_gps_hms = 0xFFFFFFFFu;
+	static int8_t last_gps_tz = 127;
+	if (ui_st.dt_gps_fix && (uint32_t)(now - gps_clk_ms) >= 250u) {
+		gps_clk_ms = now;
+		ui_position_t pos;
+		if (ui_svc_position(&pos) && pos.utc_hms != 0xFFFFFFFFu) {
+			if (pos.utc_hms != last_gps_hms || ui_st.dt_tz_offset != last_gps_tz) {
+				last_gps_hms = pos.utc_hms;
+				last_gps_tz = ui_st.dt_tz_offset;
+				int32_t hh = (int32_t)(pos.utc_hms / 10000u) + (int32_t)ui_st.dt_tz_offset;
+				while (hh < 0) hh += 24;
+				while (hh >= 24) hh -= 24;
+				uint8_t mm = (uint8_t)((pos.utc_hms / 100u) % 100u);
+				uint8_t ss = (uint8_t)(pos.utc_hms % 100u);
+				bool min_changed = (!ui_st.dt_gps_synced || ui_st.dt_hour != (uint8_t)hh || ui_st.dt_min != mm);
+				ui_st.dt_hour = (uint8_t)hh;
+				ui_st.dt_min = mm;
+				ui_st.dt_sec = ss;
+				ui_st.dt_base_ms = now;
+				ui_st.dt_gps_synced = true;
+				if (min_changed || stack[sp].scr == SCR_DATETIME)
+					dirty = true;
+			}
+		}
+	} else if (!ui_st.dt_gps_fix) {
+		last_gps_hms = 0xFFFFFFFFu;
+	}
+	// V2.10d: APX View/Program Mode icon (0=off, 1=solid View, 2=blinking 500ms Program)
+	{
+		uint8_t cur_scr = stack[sp].scr;
+		uint8_t vp = 0;
+		if (cur_scr == SCR_CHANNEL || cur_scr == SCR_SET_PICK || cur_scr == SCR_TEXT ||
+		    cur_scr == SCR_DATETIME || cur_scr == SCR_IDIOT_SET || cur_scr == SCR_CHPICK ||
+		    cur_scr == SCR_CHZONES) {
+			vp = 2;
+		} else if (cur_scr == SCR_ZONES || cur_scr == SCR_CHANNELS || cur_scr == SCR_ZONE ||
+			   cur_scr == SCR_SCAN || cur_scr == SCR_CONTACTS || cur_scr == SCR_SETTINGS ||
+			   cur_scr == SCR_GROUP || cur_scr == SCR_INFO || cur_scr == SCR_ABOUT) {
+			vp = 1;
+		}
+		static uint32_t vp_blink_half;
+		uint32_t half = now / 500u;
+		if (vp != ui_st.view_prog_mode || (vp == 2 && half != vp_blink_half)) {
+			ui_st.view_prog_mode = vp;
+			vp_blink_half = half;
+			dirty = true;
+		}
+	}
+	static uint32_t gps_lost_since_ms;
+	static bool gps_had_fix;
+	if (!ui_st.dt_gps_fix || ui_st.gps == UI_GPS_FIX) {
+		if (ui_st.gps == UI_GPS_FIX)
+			gps_had_fix = true;
+		gps_lost_since_ms = 0;
+		gps_lost_repop_ms = 0;
+		gps_lost_dismissed = false;
+		if (ui_st.banner.kind == UI_BANNER_GPS_LOST) {
+			ui_st.banner.kind = UI_BANNER_NONE;
+			dirty = true;
+		}
+	} else if (!gps_lost_dismissed && ui_st.banner.kind != UI_BANNER_GPS_LOST) {
+		if (gps_lost_repop_ms != 0) {
+			if ((uint32_t)(now - gps_lost_repop_ms) >= 60000u) {
+				gps_lost_repop_ms = 0;
+				banner(UI_BANNER_GPS_LOST, true, 0, "GPS lost", NULL);
+			}
+		} else {
+			uint32_t delay_ms = gps_had_fix ? 30000u : 60000u;
+			if (gps_lost_since_ms == 0)
+				gps_lost_since_ms = now ? now : 1;
+			else if ((uint32_t)(now - gps_lost_since_ms) >= delay_ms)
+				banner(UI_BANNER_GPS_LOST, true, 0, "GPS lost", NULL);
+		}
+	}
+	// V2.10e: Repeat low battery chirp every 30 seconds while low battery warning is active
+	static uint32_t batt_chirp_ms;
+	bool low_batt_active = batt_warned || v->battery == RADIO_BATT_LOW || v->battery == RADIO_BATT_CRITICAL;
+	if (low_batt_active) {
+		if (batt_chirp_ms == 0) {
+			batt_chirp_ms = now ? now : 1;
+		} else if ((uint32_t)(now - batt_chirp_ms) >= 30000u) {
+			if (v->state == RS_IDLE)
+				ui_svc_beep(UI_BEEP_BATTERY_LOW);
+			batt_chirp_ms = now ? now : 1;
+		}
+	} else {
+		batt_chirp_ms = 0;
+	}
+#if CONFIG_DMR
+	// V2.13c: Show green "Call received" banner immediately on incoming Private Call RX
+	static uint32_t priv_rx_id;
+	if (v->ch.mode == RADIO_MODE_DMR && v->dmr.state == RDMR_RX && !v->dmr.call.group && v->dmr.call.src != 0) {
+		if (v->dmr.call.src != priv_rx_id) {
+			priv_rx_id = v->dmr.call.src;
+			char who[48], nm[CODEPLUG_NAME_LEN + 1];
+			sbuf_t wb;
+			sb_init(&wb, who, sizeof who);
+			if (ui_contact_name(v->dmr.call.src, false, nm) && nm[0] != 0) {
+				sb_str(&wb, nm);
+				sb_chr(&wb, ' ');
+			}
+			sb_u32(&wb, v->dmr.call.src, 1);
+			banner(UI_BANNER_PRIVATE, false, v->dmr.call.src, "Private Call", who);
+		}
+	} else {
+		priv_rx_id = 0;
+	}
+#endif
+	// Sticky call alert: repeat tone every 5 seconds & blink green LED 1 Hz until banner is dismissed/hidden
+	static uint32_t ca_repeat_ms;
+	ui_svc_call_alert_led(ui_st.banner.kind == UI_BANNER_CALL_ALERT);
+	if (ui_st.banner.kind == UI_BANNER_CALL_ALERT) {
+		if (ca_repeat_ms == 0) {
+			ca_repeat_ms = now ? now : 1;
+		} else if ((uint32_t)(now - ca_repeat_ms) >= 5000u) {
+			if (v->state == RS_IDLE)
+				ui_svc_beep(UI_BEEP_CALL_ALERT);
+			ca_repeat_ms = now ? now : 1;
+		}
+	} else {
+		ca_repeat_ms = 0;
 	}
 #if CONFIG_ZONE_SHARE
 	// An offer's banner goes with the offer: expired, or answered from Tools > Zones/Chs Received
