@@ -360,6 +360,7 @@ typedef struct {
 	bool retune_due;		// the reference trim changed: tune at retune_due_ms (RREQ_RETUNE)
 	uint32_t retune_due_ms;
 	uint32_t tx_start_ms;
+	uint8_t open_count;		// V3.1: consecutive polls below open threshold (blocks 1-poll splatter bursts)
 	uint8_t close_count;		// polls in a row above the close threshold
 	uint8_t tone_count;		// polls in a row disagreeing with view.tone_ok (debounce)
 	int16_t rssi_published;

@@ -11132,12 +11132,17 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 
 	if (sm->view.state == RS_IDLE) {
 		if (opens) {
-			activity(sm, now_ms);	// a squelch open for one poll still keeps battery save awake its idle time
-			sm->view.state = RS_RX;
-			sm->close_count = 0;
-			sm->sql_rssi = held_rssi(&st, sq, open_below);
-			changed(sm);
+			// V3.1: Require 2 consecutive clean polls before opening FM carrier squelch (blocks adjacent-channel bursts)
+			if (sq == 0 || listening || ++sm->open_count >= 2u) {
+				activity(sm, now_ms);	// a squelch open for one poll still keeps battery save awake its idle time
+				sm->view.state = RS_RX;
+				sm->open_count = 0;
+				sm->close_count = 0;
+				sm->sql_rssi = held_rssi(&st, sq, open_below);
+				changed(sm);
+			}
 		} else {
+			sm->open_count = 0;
 #if CONFIG_BATTERY_SAVE
 			// A carrier the RX tone holds back: the receiver stays awake while it lasts. The chip's tone detector
 			// takes longer than a battery-save listen window to report (#1237)
@@ -11151,7 +11156,8 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 		activity(sm, now_ms);
 		sm->close_count = 0;
 		sm->sql_rssi = held_rssi(&st, sq, open_below);
-	} else if (++sm->close_count >= need || (sql.fast && need == RADIO_SQL_CLOSE_POLLS)) {
+	} else if (++sm->close_count >= need) {
+		// V3.1: Use smooth close hysteresis instead of 1-poll sql.fast snap to prevent multipath popping/chatter
 		bool was_rx = sm->view.state == RS_RX;
 		sm->view.sql_close = sm->close_count;
 		if (sm->view.state == RS_TX_DENIED) {
