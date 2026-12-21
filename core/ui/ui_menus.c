@@ -5829,7 +5829,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.2\n");
+	sb_str(&b, "DM32-APX V3.3\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -7216,7 +7216,6 @@ static const set_item_t s_talk[] = {
 	ACTION(TR_NONE, "rx leveling agc automatic receive volume", SA_RX_LEVELING),
 	ACTION(TR_NONE, "max volume level indoor earpiece limit speaker", SA_MAX_VOLUME),
 	ACTION(TR_NONE, "keep amp warm speaker mic pop click", SA_AMP_WARM),
-	ACTION(TR_NONE, "mdc1200 qcii two tone signaling dispatch", SA_FM_SIG),
 	TOGGLE(TRN(SET_LABEL_MONITOR_BY_DEFAULT, "Monitor by default"), "digital monitor promiscuous hear all",
 		UI_SET_HEAR_ALL_DEFAULT),
 	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), NULL, UI_SET_ALIAS_SHOW),
@@ -7517,10 +7516,14 @@ void ui_open_setting(uint8_t g, uint8_t i)
 // hidden (set_hidden), so Find doesn't offer them either
 static bool group_absent(uint8_t g) { return board_no_key_lock() && groups[g].items == s_lock; }
 
-static uint16_t settings_count(void) { return GROUPS; }
+static uint16_t settings_count(void) { return GROUPS + 1u; }
 
 static void settings_item(uint16_t i, ui_item_t *it)
 {
+	if (i == GROUPS) {
+		str_copy(it->label, sizeof it->label, "MDC & QCII");
+		return;
+	}
 	str_copy(it->label, sizeof it->label, tr(groups[i].name));
 	item_num(it, (uint16_t)(i + 1u));
 #if !(CONFIG_DMR && CONFIG_DMR_PRIVACY)
@@ -7534,6 +7537,10 @@ static void settings_item(uint16_t i, ui_item_t *it)
 static void settings_select(uint16_t i, bool hold)
 {
 	(void)hold;
+	if (i == GROUPS) {
+		ui_push(SCR_SIG_SET, 0);
+		return;
+	}
 #if !(CONFIG_DMR && CONFIG_DMR_PRIVACY)
 	if (groups[i].items == NULL) {	// the Privacy placeholder: dimmed, and OK says why instead of opening it
 		ui_toast(TR(WHY_PRIVACY_NOT_IN_BUILD, "Privacy: not in this build"));
@@ -9849,15 +9856,12 @@ static const ui_scr_def_t rxtx_ind_screen = {
 	.count = rxtx_ind_count, .item = rxtx_ind_item, .select = rxtx_ind_select,
 };
 
-// ======================= V3.2 Settings > Talk & Listen > MDC1200 & QCII =======================
+// ======================= V3.3 Settings > MDC & QCII (full numeric-only keypad entry) =======================
 
-static void sb_hex4(sbuf_t *b, uint16_t v)
+static void sb_mdc4(sbuf_t *b, uint16_t v)
 {
-	static const char hx[] = "0123456789ABCDEF";
-	sb_chr(b, hx[(v >> 12) & 0xFu]);
-	sb_chr(b, hx[(v >> 8) & 0xFu]);
-	sb_chr(b, hx[(v >> 4) & 0xFu]);
-	sb_chr(b, hx[v & 0xFu]);
+	if (v > 9999u) v = (uint16_t)(v % 10000u);
+	sb_u32(b, v, 4);
 }
 
 static void sb_dhz(sbuf_t *b, uint16_t dhz)
@@ -9871,6 +9875,16 @@ static void sb_dhz(sbuf_t *b, uint16_t dhz)
 	sb_u32(b, dhz % 10u, 1);
 	sb_str(b, " Hz");
 }
+
+static uint16_t parse_dhz_str(const char *s, uint16_t fallback);
+static uint16_t parse_u16_str(const char *s, uint16_t lo, uint16_t hi, uint16_t fallback);
+
+static int8_t sig_edit_row = -1;	// 1=OwnID, 8=A ms, 9=Gap ms, 10=B ms, 11=Long ms, 12=RX A, 13=RX B, 14=RX Grp
+static char sig_edit_buf[12];
+static uint8_t sig_edit_len;
+
+static bool sig_row_is_hz(int8_t r) { return r == 12 || r == 13 || r == 14; }
+static bool sig_row_is_num(int8_t r) { return r == 1 || (r >= 8 && r <= 14); }
 
 static uint16_t sig_set_count(void) { return 17; }
 
@@ -9892,25 +9906,31 @@ static void sig_set_item(uint16_t i, ui_item_t *it)
 	str_copy(it->label, sizeof it->label, i < 17u ? lbl[i] : "");
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
-	switch (i) {
-	case 0:  sb_str(&b, fm_m[c->fm_sig_mode & 3u]); break;
-	case 1:  sb_hex4(&b, c->mdc_own_id); break;
-	case 2:  sb_str(&b, ptt_m[c->mdc_ptt_id & 3u]); break;
-	case 3:  sb_str(&b, c->mdc_rx_decode ? "On" : "Off"); break;
-	case 4:  sb_str(&b, c->mdc_dos_mute ? "On" : "Off"); break;
-	case 5:  sb_str(&b, emg_m[c->mdc_emg_mode < 3u ? c->mdc_emg_mode : 0u]); break;
-	case 6:  sb_str(&b, c->mdc_respond ? "On" : "Off"); break;
-	case 7:  sb_str(&b, qfmt_m[c->qcii_fmt < 3u ? c->qcii_fmt : 0u]); break;
-	case 8:  sb_u32(&b, c->qcii_a_ms, 1); sb_str(&b, " ms"); break;
-	case 9:  sb_u32(&b, c->qcii_gap_ms, 1); sb_str(&b, " ms"); break;
-	case 10: sb_u32(&b, c->qcii_b_ms, 1); sb_str(&b, " ms"); break;
-	case 11: sb_u32(&b, c->qcii_long_ms, 1); sb_str(&b, " ms"); break;
-	case 12: sb_dhz(&b, c->qcii_rx_a_dhz); break;
-	case 13: sb_dhz(&b, c->qcii_rx_b_dhz); break;
-	case 14: sb_dhz(&b, c->qcii_rx_grp_dhz); break;
-	case 15: sb_str(&b, qrx_m[c->qcii_rx_mode < 3u ? c->qcii_rx_mode : 0u]); break;
-	case 16: sb_str(&b, qrst_m[c->qcii_reset < 3u ? c->qcii_reset : 0u]); break;
-	default: break;
+	if (sig_edit_row == (int8_t)i) {
+		it->flags |= UI_ITEM_EDIT;
+		sb_str(&b, sig_edit_buf);
+		sb_chr(&b, '|');
+	} else {
+		switch (i) {
+		case 0:  sb_str(&b, fm_m[c->fm_sig_mode & 3u]); break;
+		case 1:  sb_mdc4(&b, c->mdc_own_id); break;
+		case 2:  sb_str(&b, ptt_m[c->mdc_ptt_id & 3u]); break;
+		case 3:  sb_str(&b, c->mdc_rx_decode ? "On" : "Off"); break;
+		case 4:  sb_str(&b, c->mdc_dos_mute ? "On" : "Off"); break;
+		case 5:  sb_str(&b, emg_m[c->mdc_emg_mode < 3u ? c->mdc_emg_mode : 0u]); break;
+		case 6:  sb_str(&b, c->mdc_respond ? "On" : "Off"); break;
+		case 7:  sb_str(&b, qfmt_m[c->qcii_fmt < 3u ? c->qcii_fmt : 0u]); break;
+		case 8:  sb_u32(&b, c->qcii_a_ms, 1); sb_str(&b, " ms"); break;
+		case 9:  sb_u32(&b, c->qcii_gap_ms, 1); sb_str(&b, " ms"); break;
+		case 10: sb_u32(&b, c->qcii_b_ms, 1); sb_str(&b, " ms"); break;
+		case 11: sb_u32(&b, c->qcii_long_ms, 1); sb_str(&b, " ms"); break;
+		case 12: sb_dhz(&b, c->qcii_rx_a_dhz); break;
+		case 13: sb_dhz(&b, c->qcii_rx_b_dhz); break;
+		case 14: sb_dhz(&b, c->qcii_rx_grp_dhz); break;
+		case 15: sb_str(&b, qrx_m[c->qcii_rx_mode < 3u ? c->qcii_rx_mode : 0u]); break;
+		case 16: sb_str(&b, qrst_m[c->qcii_reset < 3u ? c->qcii_reset : 0u]); break;
+		default: break;
+		}
 	}
 	if (ui_st.menu_large && it->value[0] != 0) {
 		size_t n = strlen(it->label);
@@ -9922,13 +9942,48 @@ static void sig_set_item(uint16_t i, ui_item_t *it)
 	}
 }
 
+static void sig_commit_edit(void)
+{
+	fm_sig_cfg_t *c = fm_sig_cfg();
+	if (sig_edit_row == 1)       c->mdc_own_id      = parse_u16_str(sig_edit_buf, 1u, 9999u, c->mdc_own_id);
+	else if (sig_edit_row == 8)  c->qcii_a_ms       = parse_u16_str(sig_edit_buf, 100u, 10000u, c->qcii_a_ms);
+	else if (sig_edit_row == 9)  c->qcii_gap_ms     = parse_u16_str(sig_edit_buf, 0u, 5000u, c->qcii_gap_ms);
+	else if (sig_edit_row == 10) c->qcii_b_ms       = parse_u16_str(sig_edit_buf, 100u, 10000u, c->qcii_b_ms);
+	else if (sig_edit_row == 11) c->qcii_long_ms    = parse_u16_str(sig_edit_buf, 500u, 12000u, c->qcii_long_ms);
+	else if (sig_edit_row == 12) c->qcii_rx_a_dhz   = parse_dhz_str(sig_edit_buf, c->qcii_rx_a_dhz);
+	else if (sig_edit_row == 13) c->qcii_rx_b_dhz   = parse_dhz_str(sig_edit_buf, c->qcii_rx_b_dhz);
+	else if (sig_edit_row == 14) c->qcii_rx_grp_dhz = parse_dhz_str(sig_edit_buf, c->qcii_rx_grp_dhz);
+	sig_edit_row = -1;
+	ui_toast("Saved");
+}
+
 static void sig_set_select(uint16_t i, bool hold)
 {
 	(void)hold;
 	fm_sig_cfg_t *c = fm_sig_cfg();
+	if (sig_edit_row == (int8_t)i) {
+		sig_commit_edit();
+		ui_dirty();
+		return;
+	}
+	if (sig_row_is_num((int8_t)i)) {
+		sig_edit_row = (int8_t)i;
+		sbuf_t b;
+		sb_init(&b, sig_edit_buf, sizeof sig_edit_buf);
+		if (i == 1)       sb_mdc4(&b, c->mdc_own_id);
+		else if (i == 8)  sb_u32(&b, c->qcii_a_ms, 1);
+		else if (i == 9)  sb_u32(&b, c->qcii_gap_ms, 1);
+		else if (i == 10) sb_u32(&b, c->qcii_b_ms, 1);
+		else if (i == 11) sb_u32(&b, c->qcii_long_ms, 1);
+		else if (i == 12) { sb_u32(&b, c->qcii_rx_a_dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, c->qcii_rx_a_dhz % 10u, 1); }
+		else if (i == 13) { sb_u32(&b, c->qcii_rx_b_dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, c->qcii_rx_b_dhz % 10u, 1); }
+		else if (i == 14) { sb_u32(&b, c->qcii_rx_grp_dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, c->qcii_rx_grp_dhz % 10u, 1); }
+		sig_edit_len = (uint8_t)strlen(sig_edit_buf);
+		ui_dirty();
+		return;
+	}
 	switch (i) {
 	case 0:  c->fm_sig_mode = (uint8_t)((c->fm_sig_mode + 1u) % 4u); break;
-	case 1:  c->mdc_own_id = (c->mdc_own_id >= 0xFFFEu) ? 0x0001u : (uint16_t)(c->mdc_own_id + 1u); break;
 	case 2:  c->mdc_ptt_id = (uint8_t)((c->mdc_ptt_id + 1u) % 4u); break;
 	case 3:  c->mdc_rx_decode = !c->mdc_rx_decode; break;
 	case 4:  c->mdc_dos_mute = !c->mdc_dos_mute; break;
@@ -9939,13 +9994,6 @@ static void sig_set_select(uint16_t i, bool hold)
 		if (c->qcii_fmt == QCII_FMT_1_3) { c->qcii_a_ms = 1000u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 3000u; }
 		else if (c->qcii_fmt == QCII_FMT_FAST) { c->qcii_a_ms = 400u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 800u; }
 		break;
-	case 8:  c->qcii_a_ms = (c->qcii_a_ms >= 5000u) ? 200u : (uint16_t)(c->qcii_a_ms + 200u); break;
-	case 9:  c->qcii_gap_ms = (c->qcii_gap_ms >= 1000u) ? 0u : (uint16_t)(c->qcii_gap_ms + 100u); break;
-	case 10: c->qcii_b_ms = (c->qcii_b_ms >= 5000u) ? 200u : (uint16_t)(c->qcii_b_ms + 200u); break;
-	case 11: c->qcii_long_ms = (c->qcii_long_ms >= 8000u) ? 1000u : (uint16_t)(c->qcii_long_ms + 500u); break;
-	case 12: c->qcii_rx_a_dhz = (c->qcii_rx_a_dhz >= 31000u) ? 3000u : (uint16_t)(c->qcii_rx_a_dhz + 100u); break;
-	case 13: c->qcii_rx_b_dhz = (c->qcii_rx_b_dhz >= 31000u) ? 3000u : (uint16_t)(c->qcii_rx_b_dhz + 100u); break;
-	case 14: c->qcii_rx_grp_dhz = (c->qcii_rx_grp_dhz >= 31000u) ? 0u : (c->qcii_rx_grp_dhz == 0u ? 10069u : (uint16_t)(c->qcii_rx_grp_dhz + 100u)); break;
 	case 15: c->qcii_rx_mode = (uint8_t)((c->qcii_rx_mode + 1u) % 3u); break;
 	case 16: c->qcii_reset = (uint8_t)((c->qcii_reset + 1u) % 3u); break;
 	default: break;
@@ -9953,22 +10001,127 @@ static void sig_set_select(uint16_t i, bool hold)
 	ui_dirty();
 }
 
-static const char *sig_set_title(void) { return "MDC1200 & QCII"; }
-static const char *sig_set_hint(void) { return "OK: Change  Back"; }
+static bool sig_set_key(const input_event_t *ev)
+{
+	if (sig_edit_row < 0)
+		return false;
+	bool pr = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT;
+	if (!pr && ev->action != ACT_ENC_STEP)
+		return false;
+	if (ev->action == ACT_SELECT && ev->gesture == GESTURE_PRESS) {
+		sig_commit_edit();
+		ui_dirty();
+		return true;
+	}
+	if (ev->action == ACT_BACK) {
+		if (sig_edit_len > 0) {
+			sig_edit_buf[--sig_edit_len] = 0;
+		} else {
+			sig_edit_row = -1;
+		}
+		ui_dirty();
+		return true;
+	}
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		uint8_t maxl = (sig_edit_row == 1) ? 4u : 7u;
+		if (sig_edit_len < maxl) {
+			sig_edit_buf[sig_edit_len++] = (char)('0' + (ev->action - ACT_DIGIT_0));
+			sig_edit_buf[sig_edit_len] = 0;
+			ui_dirty();
+		}
+		return true;
+	}
+	if ((ev->action == ACT_QUICK || ev->action == ACT_CONTEXT) && sig_row_is_hz(sig_edit_row)) {
+		if (sig_edit_len < 7u && strchr(sig_edit_buf, '.') == NULL) {
+			sig_edit_buf[sig_edit_len++] = '.';
+			sig_edit_buf[sig_edit_len] = 0;
+			ui_dirty();
+		}
+		return true;
+	}
+	int dir = (ev->action == ACT_NAV_UP) ? 1 : (ev->action == ACT_NAV_DOWN) ? -1 :
+		  (ev->action == ACT_ENC_STEP) ? (ev->value > 0 ? 1 : -1) : 0;
+	if (dir != 0) {
+		sbuf_t b;
+		sb_init(&b, sig_edit_buf, sizeof sig_edit_buf);
+		if (sig_edit_row == 1) {
+			int32_t v = (int32_t)parse_u16_str(sig_edit_buf, 1u, 9999u, 1001u) + dir;
+			if (v < 1) v = 9999;
+			if (v > 9999) v = 1;
+			sb_mdc4(&b, (uint16_t)v);
+		} else if (sig_row_is_hz(sig_edit_row)) {
+			int32_t dhz = (int32_t)parse_dhz_str(sig_edit_buf, 6009u) + dir * 10;
+			if (dhz < 0) dhz = 0;
+			if (dhz > 35000) dhz = 35000;
+			sb_u32(&b, (uint32_t)dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, (uint32_t)dhz % 10u, 1);
+		} else {
+			int32_t step = (sig_edit_row == 9) ? 50 : 100;
+			int32_t ms = (int32_t)parse_u16_str(sig_edit_buf, 0u, 12000u, 1000u) + dir * step;
+			if (ms < 0) ms = 0;
+			if (ms > 12000) ms = 12000;
+			sb_u32(&b, (uint32_t)ms, 1);
+		}
+		sig_edit_len = (uint8_t)strlen(sig_edit_buf);
+		ui_dirty();
+		return true;
+	}
+	return true;
+}
+
+static void sig_set_enter(void) { sig_edit_row = -1; }
+static const char *sig_set_title(void) { return "MDC & QCII"; }
+static const char *sig_set_hint(void) { return sig_edit_row >= 0 ? "0-9 Type  Back Del  OK Save" : "OK: Change  Back"; }
 
 static const ui_scr_def_t sig_set_screen = {
 	.name = "sig_set", .flags = SF_LIST, .title = sig_set_title, .hint_fn = sig_set_hint,
+	.enter = sig_set_enter, .key = sig_set_key,
 	.count = sig_set_count, .item = sig_set_item, .select = sig_set_select,
 };
 
-// ======================= V3.2 Tools > Dispatch Console =======================
+// ======================= V3.3 Tools > Dispatch Console =======================
 
-static uint16_t disp_target_id = 0x1002u;
+static uint16_t disp_target_id = 1002u;
+static char disp_mdc_status[32];
+
+// Unified Contact lookup for MDC IDs (1..9999) from existing radio Contacts list
+#define MDC_PICK_MAX 32u
+typedef struct {
+	uint16_t id;
+	char     name[CODEPLUG_NAME_LEN + 1];
+} mdc_ct_t;
+static mdc_ct_t mdc_pick_list[MDC_PICK_MAX];
+static uint8_t mdc_pick_n;
+
+static bool mdc_ct_collect_cb(uint16_t index, const contact_t *c, void *ctx)
+{
+	(void)index; (void)ctx;
+	if (c != NULL && c->id >= 1u && c->id <= 9999u && c->name[0] != 0 && mdc_pick_n < MDC_PICK_MAX) {
+		mdc_pick_list[mdc_pick_n].id = (uint16_t)c->id;
+		str_copy(mdc_pick_list[mdc_pick_n].name, sizeof mdc_pick_list[0].name, c->name);
+		mdc_pick_n++;
+	}
+	return mdc_pick_n < MDC_PICK_MAX;
+}
+
+static void mdc_contacts_refresh(void)
+{
+	mdc_pick_n = 0;
+	codeplug_contacts_each(mdc_ct_collect_cb, NULL);
+}
+
+static const char *mdc_find_name(uint16_t id)
+{
+	for (uint8_t i = 0; i < mdc_pick_n; i++) {
+		if (mdc_pick_list[i].id == id)
+			return mdc_pick_list[i].name;
+	}
+	return NULL;
+}
 
 static uint16_t disp_count(void) { return 4; }
 static void disp_item(uint16_t i, ui_item_t *it)
 {
-	static const char *const lbl[4] = { "MDC1200 Console", "QCII Pager", "Signaling Log", "Signaling Settings" };
+	static const char *const lbl[4] = { "MDC1200 Console", "QCII Pager", "Signaling Log", "MDC & QCII Settings" };
 	str_copy(it->label, sizeof it->label, i < 4u ? lbl[i] : "");
 	if (i == 2) {
 		sbuf_t b;
@@ -9990,67 +10143,315 @@ static const ui_scr_def_t dispatch_screen = {
 	.count = disp_count, .item = disp_item, .select = disp_select,
 };
 
-// --- MDC1200 Dispatch Console ---
+// --- MDC1200 Target Contact Picker (Row 0 = Manual numeric ID 0001-9999, Rows 1..N = Contacts) ---
+static bool disp_id_editing;
+static char disp_id_buf[6];
+static uint8_t disp_id_len;
+
+static void disp_mdc_pick_enter(void)
+{
+	mdc_contacts_refresh();
+	disp_id_editing = false;
+	disp_id_len = 0;
+}
+static uint16_t disp_mdc_pick_count(void) { return (uint16_t)(1u + mdc_pick_n); }
+static void disp_mdc_pick_item(uint16_t i, ui_item_t *it)
+{
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, "Manual ID");
+		if (disp_id_editing) {
+			it->flags |= UI_ITEM_EDIT;
+			sb_str(&b, disp_id_buf);
+			sb_chr(&b, '|');
+		} else {
+			sb_mdc4(&b, disp_target_id);
+		}
+		if (ui_st.menu_large) {
+			size_t n = strlen(it->label);
+			if (n + 2u < sizeof it->label) {
+				it->label[n] = ':'; it->label[n + 1u] = ' ';
+				str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
+			}
+		}
+		return;
+	}
+	const mdc_ct_t *c = &mdc_pick_list[i - 1u];
+	str_copy(it->label, sizeof it->label, c->name);
+	sb_mdc4(&b, c->id);
+}
+static void disp_mdc_pick_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (i == 0) {
+		if (!disp_id_editing) {
+			disp_id_editing = true;
+			sbuf_t b;
+			sb_init(&b, disp_id_buf, sizeof disp_id_buf);
+			sb_mdc4(&b, disp_target_id);
+			disp_id_len = (uint8_t)strlen(disp_id_buf);
+			ui_dirty();
+		} else {
+			if (disp_id_len > 0)
+				disp_target_id = parse_u16_str(disp_id_buf, 1u, 9999u, disp_target_id);
+			disp_id_editing = false;
+			str_copy(disp_mdc_status, sizeof disp_mdc_status, "Target updated");
+			ui_pop();
+		}
+		return;
+	}
+	disp_target_id = mdc_pick_list[i - 1u].id;
+	str_copy(disp_mdc_status, sizeof disp_mdc_status, "Target selected");
+	ui_pop();
+}
+static bool disp_mdc_pick_key(const input_event_t *ev)
+{
+	if (!disp_id_editing)
+		return false;
+	bool pr = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT;
+	if (!pr && ev->action != ACT_ENC_STEP)
+		return false;
+	if (ev->action == ACT_SELECT && ev->gesture == GESTURE_PRESS) {
+		disp_mdc_pick_select(0, false);
+		return true;
+	}
+	if (ev->action == ACT_BACK) {
+		if (disp_id_len > 0) disp_id_buf[--disp_id_len] = 0;
+		else disp_id_editing = false;
+		ui_dirty();
+		return true;
+	}
+	if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		// Numeric digits 0-9 ONLY (no letters allowed for MDC ID)
+		if (disp_id_len < 4u) {
+			disp_id_buf[disp_id_len++] = (char)('0' + (ev->action - ACT_DIGIT_0));
+			disp_id_buf[disp_id_len] = 0;
+			ui_dirty();
+		}
+		return true;
+	}
+	int dir = (ev->action == ACT_NAV_UP) ? 1 : (ev->action == ACT_NAV_DOWN) ? -1 :
+		  (ev->action == ACT_ENC_STEP) ? (ev->value > 0 ? 1 : -1) : 0;
+	if (dir != 0) {
+		int32_t v = (int32_t)parse_u16_str(disp_id_buf, 1u, 9999u, disp_target_id) + dir;
+		if (v < 1) v = 9999;
+		if (v > 9999) v = 1;
+		sbuf_t b;
+		sb_init(&b, disp_id_buf, sizeof disp_id_buf);
+		sb_mdc4(&b, (uint16_t)v);
+		disp_id_len = 4;
+		ui_dirty();
+		return true;
+	}
+	return true;
+}
+static const char *disp_mdc_pick_title(void) { return "MDC Target"; }
+static const char *disp_mdc_pick_hint(void) { return disp_id_editing ? "0-9 Type  Back Del  OK" : "OK: Pick  Back"; }
+static const ui_scr_def_t disp_mdc_pick_screen = {
+	.name = "disp_mdc_pick", .flags = SF_LIST, .title = disp_mdc_pick_title, .hint_fn = disp_mdc_pick_hint,
+	.enter = disp_mdc_pick_enter, .key = disp_mdc_pick_key,
+	.count = disp_mdc_pick_count, .item = disp_mdc_pick_item, .select = disp_mdc_pick_select,
+};
+
+// --- MDC1200 Dispatch Console (Ch: above RX card, bottom bar free for live status like "Call alert sent") ---
+static uint16_t disp_mdc_top;
+
 static uint16_t disp_mdc_count(void) { return 8; }
+
 static void disp_mdc_item(uint16_t i, ui_item_t *it)
 {
 	static const char *const lbl[8] = {
-		"Target ID", "Call Alert", "Radio Check", "Selective Call",
+		"Target", "Call Alert", "Radio Check", "Selective Call",
 		"Emergency ACK", "Send Status (01)", "Stun Radio", "Revive Radio"
 	};
 	str_copy(it->label, sizeof it->label, i < 8u ? lbl[i] : "");
 	if (i == 0) {
 		sbuf_t b;
 		sb_init(&b, it->value, sizeof it->value);
-		sb_hex4(&b, disp_target_id);
+		const char *nm = mdc_find_name(disp_target_id);
+		if (nm != NULL)
+			sb_str(&b, nm);
+		else
+			sb_mdc4(&b, disp_target_id);
 		if (ui_st.menu_large) {
 			size_t n = strlen(it->label);
 			if (n + 2u < sizeof it->label) {
-				it->label[n] = ':';
-				it->label[n + 1u] = ' ';
+				it->label[n] = ':'; it->label[n + 1u] = ' ';
 				str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
 			}
 		}
 	}
 }
+
 static void disp_mdc_select(uint16_t i, bool hold)
 {
 	(void)hold;
 	if (i == 0) {
-		disp_target_id = (disp_target_id >= 0xFFFEu) ? 0x0001u : (uint16_t)(disp_target_id + 1u);
-		ui_dirty();
+		ui_push(SCR_DISP_MDC_PICK, 0);
 		return;
 	}
 	uint8_t op = MDC_OP_CALL_ALERT, arg = 0x89u;
-	const char *msg = "Sent Call Alert";
+	const char *msg = "Call alert sent";
 	switch (i) {
-	case 1: op = MDC_OP_CALL_ALERT; arg = 0x89u; msg = "Sent Call Alert"; break;
-	case 2: op = MDC_OP_RADIO_CHK;  arg = 0x85u; msg = "Sent Radio Check"; break;
-	case 3: op = MDC_OP_SELCALL;    arg = 0x80u; msg = "Sent SelCall"; break;
-	case 4: op = MDC_OP_ACK;        arg = 0x00u; msg = "Sent Emg ACK"; break;
-	case 5: op = MDC_OP_STATUS;     arg = 0x01u; msg = "Sent Status 01"; break;
-	case 6: op = MDC_OP_STUN;       arg = MDC_ARG_STUN;   msg = "Sent Stun"; break;
-	case 7: op = MDC_OP_STUN;       arg = MDC_ARG_REVIVE; msg = "Sent Revive"; break;
+	case 1: op = MDC_OP_CALL_ALERT; arg = 0x89u; msg = "Call alert sent"; break;
+	case 2: op = MDC_OP_RADIO_CHK;  arg = 0x85u; msg = "Radio check sent"; break;
+	case 3: op = MDC_OP_SELCALL;    arg = 0x80u; msg = "SelCall sent"; break;
+	case 4: op = MDC_OP_ACK;        arg = 0x00u; msg = "Emergency ACK sent"; break;
+	case 5: op = MDC_OP_STATUS;     arg = 0x01u; msg = "Status 01 sent"; break;
+	case 6: op = MDC_OP_STUN;       arg = MDC_ARG_STUN;   msg = "Stun sent"; break;
+	case 7: op = MDC_OP_STUN;       arg = MDC_ARG_REVIVE; msg = "Revive sent"; break;
 	default: return;
 	}
 	if (ui_svc_fm_sig_send_mdc(op, arg, disp_target_id))
-		ui_toast(msg);
+		str_copy(disp_mdc_status, sizeof disp_mdc_status, msg);
 	else
-		ui_toast("FM TX unavailable");
+		str_copy(disp_mdc_status, sizeof disp_mdc_status, "FM TX unavailable");
+	ui_dirty();
 }
-static const char *disp_mdc_title(void) { return "MDC1200 Console"; }
-static const char *disp_mdc_hint(void) { return "OK: Send  Back"; }
+
+static bool disp_mdc_key(const input_event_t *ev)
+{
+	bool pr = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT;
+	if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) {
+		ui_pop();
+		return true;
+	}
+	if (ev->action == ACT_SELECT && (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_LONG)) {
+		disp_mdc_select(ui_frame()->focus, ev->gesture == GESTURE_LONG);
+		return true;
+	}
+	int dir = (ev->action == ACT_NAV_DOWN) ? 1 : (ev->action == ACT_NAV_UP) ? -1 :
+		  (ev->action == ACT_ENC_STEP) ? (ev->value > 0 ? 1 : -1) : 0;
+	if (dir != 0 && (pr || ev->action == ACT_ENC_STEP)) {
+		uint16_t f = ui_frame()->focus;
+		uint16_t cnt = disp_mdc_count();
+		if (dir > 0) f = (uint16_t)((f + 1u) % cnt);
+		else f = (f == 0) ? (uint16_t)(cnt - 1u) : (uint16_t)(f - 1u);
+		ui_frame()->focus = f;
+		ui_dirty();
+		return true;
+	}
+	return false;
+}
+
+static void disp_mdc_enter(void)
+{
+	mdc_contacts_refresh();
+	disp_mdc_top = 0;
+	disp_mdc_status[0] = 0;
+}
+
+static void disp_mdc_draw(void)
+{
+	const radio_view_t *v = ui_view();
+	const ui_layout_t *L = &ui_layout;
+	int w = gfx_width();
+	gfx_clear(ui_col.bg);
+	int y = ui_draw_top(v, &ui_st, NULL, "MDC1200 Console");
+
+	// Row ABOVE RX card: "Ch: [channel name]"
+	int ch_h = L->small->h + 4;
+	gfx_fill(0, y, w, ch_h, ui_col.bg);
+	char chbar[36], fit[36];
+	sbuf_t cb;
+	sb_init(&cb, chbar, sizeof chbar);
+	sb_str(&cb, "Ch: ");
+	if (v->vfo) sb_freq(&cb, v->ch.rx_hz);
+	else sb_str(&cb, v->ch.name[0] ? v->ch.name : "FM");
+	gfx_text_fit(L->small, chbar, w - 8, fit, sizeof fit);
+	gfx_text(L->small, 6, y + 2, fit, ui_col.fg);
+	gfx_hline(0, y + ch_h - 1, w, ui_col.line);
+	y += ch_h;
+
+	// Live RX ID & Status card right below "Ch:" row
+	const fm_sig_rx_state_t *rx = fm_sig_rx_state();
+	int rx_h = L->small->h * 2 + 8;
+	if (rx->valid) {
+		bool is_emg = (rx->op == MDC_OP_EMG && (rx->arg & 0x80u));
+		color_t rbg = is_emg ? ui_col.warn : ui_col.rx;
+		color_t rfg = is_emg ? ui_col.pill_dark_fg : ui_col.pill_fg;
+		gfx_fill(0, y, w, rx_h, rbg);
+		char l1[36], l2[36];
+		sbuf_t b1, b2;
+		sb_init(&b1, l1, sizeof l1);
+		const char *rx_nm = mdc_find_name(rx->id);
+		sb_str(&b1, "RX: ");
+		if (rx_nm != NULL) { sb_str(&b1, rx_nm); sb_chr(&b1, ' '); }
+		sb_mdc4(&b1, rx->id);
+		sb_init(&b2, l2, sizeof l2);
+		sb_str(&b2, "Status: ");
+		sb_str(&b2, fm_sig_mdc_op_name(rx->op, rx->arg));
+		gfx_text_bg(L->small, 6, y + 3, l1, rfg, rbg);
+		gfx_text_bg(L->small, 6, y + 4 + L->small->h, l2, rfg, rbg);
+	} else {
+		gfx_fill(0, y, w, rx_h, ui_col.bg);
+		gfx_hline(0, y + rx_h - 1, w, ui_col.line);
+		gfx_text(L->small, 6, y + 3, "RX: ----", ui_col.dim);
+		gfx_text(L->small, 6, y + 4 + L->small->h, "Status: Waiting for MDC", ui_col.dim);
+	}
+	y += rx_h + 2;
+
+	// Bottom bar reserved for live status feedback ("Call alert sent", etc.)
+	int st_h = L->small->h + 6;
+	int y_end = gfx_height() - st_h;
+
+	const font_t *tf = ui_st.menu_large ? L->medium : L->small;
+	int row_h = tf->h + 6;
+	int rows = (y_end - y) / row_h;
+	if (rows < 1) rows = 1;
+	uint16_t cnt = disp_mdc_count();
+	uint16_t focus = ui_frame()->focus;
+	if (focus < disp_mdc_top) disp_mdc_top = focus;
+	if (focus >= disp_mdc_top + (uint16_t)rows) disp_mdc_top = (uint16_t)(focus - (uint16_t)rows + 1u);
+	if (disp_mdc_top + (uint16_t)rows > cnt) disp_mdc_top = (cnt > (uint16_t)rows) ? (uint16_t)(cnt - (uint16_t)rows) : 0;
+
+	for (int r = 0; r < rows && disp_mdc_top + (uint16_t)r < cnt; r++) {
+		uint16_t idx = (uint16_t)(disp_mdc_top + (uint16_t)r);
+		ui_item_t it;
+		memset(&it, 0, sizeof it);
+		disp_mdc_item(idx, &it);
+		int ry = y + r * row_h;
+		bool foc = (idx == focus);
+		color_t bg = foc ? ui_col.focus : ui_col.bg;
+		color_t fg = foc ? ui_col.focus_fg : ui_col.fg;
+		if (foc) gfx_fill(0, ry, w, row_h, bg);
+		int ty = ry + (row_h - tf->h) / 2;
+		gfx_text(tf, 6, ty, it.label, fg);
+		if (!ui_st.menu_large && it.value[0]) {
+			int vw = gfx_text_width(tf, it.value);
+			gfx_text(tf, w - vw - 6, ty, it.value, foc ? fg : ui_col.dim);
+		}
+	}
+
+	// Bottom status bar (shows "Call alert sent", etc., or hint when idle)
+	const char *st_txt = disp_mdc_status[0] ? disp_mdc_status : "OK: Select  Back";
+	color_t sbg = disp_mdc_status[0] ? ui_col.focus : ui_col.hint_bg;
+	color_t sfg = disp_mdc_status[0] ? ui_col.focus_fg : ui_col.dim;
+	gfx_fill(0, y_end, w, st_h, sbg);
+	gfx_text_fit(L->small, st_txt, w - 8, fit, sizeof fit);
+	gfx_text_bg(L->small, (w - gfx_text_width(L->small, fit)) / 2, y_end + 3, fit, sfg, sbg);
+	ui_draw_banner(&ui_st);
+}
+
 static const ui_scr_def_t disp_mdc_screen = {
-	.name = "disp_mdc", .flags = SF_LIST | SF_FIELD, .title = disp_mdc_title, .hint_fn = disp_mdc_hint,
-	.count = disp_mdc_count, .item = disp_mdc_item, .select = disp_mdc_select,
+	.name = "disp_mdc", .flags = SF_FIELD, .enter = disp_mdc_enter, .key = disp_mdc_key, .draw = disp_mdc_draw,
 };
 
-// --- QCII Pager Console (0-9 instant page, Hold OK to edit preset) ---
+// --- QCII Pager Console (Presets indexed 1-9, key 0 permanently = "+ Add a preset", OK = TX, * = Edit) ---
 static uint8_t qcii_edit_idx;
+static bool qcii_edit_is_new;
+static qcii_preset_t qcii_draft;
+static bool qcii_dirty;
+static int8_t qcii_num_row = -1;	// 1=Tone1 Hz, 2=Tone1 ms, 3=Tone2 Hz, 4=Tone2 ms, 5=Gap ms
+static char qcii_num_buf[12];
+static uint8_t qcii_num_len;
+
+#define QCII_UI_MAX 9u
 
 static void qcii_fire_preset(uint8_t idx)
 {
-	if (idx >= QCII_PRESETS_MAX) return;
+	if (idx >= fm_sig_qcii_preset_count()) return;
 	const qcii_preset_t *p = &fm_sig_qcii_presets()[idx];
 	if (ui_svc_fm_sig_send_qcii(p->tone_a_dhz, p->tone_b_dhz, p->a_ms, p->gap_ms, p->b_ms, p->long_ms, p->fmt)) {
 		sbuf_t b;
@@ -10063,71 +10464,166 @@ static void qcii_fire_preset(uint8_t idx)
 	}
 }
 
-static uint16_t disp_qcii_count(void) { return QCII_PRESETS_MAX; }
+static void qcii_open_edit(uint8_t idx, bool is_new)
+{
+	if (is_new && fm_sig_qcii_preset_count() >= QCII_UI_MAX) {
+		ui_toast("Max 9 presets (1-9)");
+		return;
+	}
+	qcii_edit_idx = idx;
+	qcii_edit_is_new = is_new;
+	qcii_num_row = -1;
+	if (is_new) {
+		memset(&qcii_draft, 0, sizeof qcii_draft);
+		sbuf_t b;
+		sb_init(&b, qcii_draft.name, sizeof qcii_draft.name);
+		sb_str(&b, "Preset ");
+		sb_u32(&b, fm_sig_qcii_preset_count() + 1u, 1);
+		qcii_draft.tone_a_dhz = 6009u;
+		qcii_draft.tone_b_dhz = 9281u;
+		qcii_draft.a_ms       = 1000u;
+		qcii_draft.gap_ms     = 0u;
+		qcii_draft.b_ms       = 3000u;
+		qcii_draft.long_ms    = 4000u;
+		qcii_draft.fmt        = QCII_PFMT_1_2;
+		qcii_dirty = true;
+	} else {
+		qcii_draft = fm_sig_qcii_presets()[idx];
+		qcii_dirty = false;
+	}
+	ui_push(SCR_DISP_QCII_EDIT, 0);
+}
+
+static uint16_t disp_qcii_count(void)
+{
+	uint8_t n = fm_sig_qcii_preset_count();
+	if (n > QCII_UI_MAX) n = QCII_UI_MAX;
+	return (uint16_t)(n + 1u);	// presets 1..n plus permanent 0 "+ Add a preset"
+}
+
 static void disp_qcii_item(uint16_t i, ui_item_t *it)
 {
-	if (i >= QCII_PRESETS_MAX) return;
+	uint8_t n = fm_sig_qcii_preset_count();
+	if (n > QCII_UI_MAX) n = QCII_UI_MAX;
+	if (i >= n) {
+		it->num = '0';
+		str_copy(it->label, sizeof it->label, "+ Add a preset");
+		it->flags |= UI_ITEM_WARN;
+		return;
+	}
 	const qcii_preset_t *p = &fm_sig_qcii_presets()[i];
-	it->num = (char)('0' + (i < 10u ? i : 0u));
+	it->num = (char)('1' + i);
 	str_copy(it->label, sizeof it->label, p->name);
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
-	sb_u32(&b, p->tone_a_dhz / 10u, 1);
-	if (p->tone_b_dhz != 0 && p->fmt != QCII_FMT_LONG) {
+	if (p->fmt == QCII_PFMT_LONG1) {
+		sb_u32(&b, p->tone_a_dhz / 10u, 1);
+		sb_str(&b, " L1");
+	} else if (p->fmt == QCII_PFMT_LONG2) {
+		sb_u32(&b, (p->tone_b_dhz ? p->tone_b_dhz : p->tone_a_dhz) / 10u, 1);
+		sb_str(&b, " L2");
+	} else {
+		sb_u32(&b, p->tone_a_dhz / 10u, 1);
 		sb_chr(&b, '/');
 		sb_u32(&b, p->tone_b_dhz / 10u, 1);
-	} else {
-		sb_str(&b, " Long");
 	}
 }
+
 static void disp_qcii_select(uint16_t i, bool hold)
 {
-	if (i >= QCII_PRESETS_MAX) return;
-	if (hold) {
-		qcii_edit_idx = (uint8_t)i;
-		ui_push(SCR_DISP_QCII_EDIT, 0);
+	(void)hold;
+	uint8_t n = fm_sig_qcii_preset_count();
+	if (n > QCII_UI_MAX) n = QCII_UI_MAX;
+	if (i >= n) {
+		qcii_open_edit(n, true);
 		return;
 	}
 	qcii_fire_preset((uint8_t)i);
 }
+
 static bool disp_qcii_key(const input_event_t *ev)
 {
-	if (ev->gesture == GESTURE_PRESS && ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
-		uint8_t idx = (uint8_t)(ev->action - ACT_DIGIT_0);
-		ui_frame()->focus = idx;
-		qcii_fire_preset(idx);
-		ui_dirty();
+	uint8_t n = fm_sig_qcii_preset_count();
+	if (n > QCII_UI_MAX) n = QCII_UI_MAX;
+	if (ev->gesture == GESTURE_PRESS && ev->action == ACT_QUICK) {
+		uint16_t f = ui_frame()->focus;
+		if (f < n) {
+			qcii_open_edit((uint8_t)f, false);
+			return true;
+		}
+	}
+	if (ev->gesture == GESTURE_PRESS && ev->action == ACT_DIGIT_0) {
+		qcii_open_edit(n, true);	// Key 0 permanently = Add a preset
+		return true;
+	}
+	if (ev->gesture == GESTURE_PRESS && ev->action >= ACT_DIGIT_1 && ev->action <= ACT_DIGIT_9) {
+		uint8_t idx = (uint8_t)(ev->action - ACT_DIGIT_1);
+		if (idx < n) {
+			ui_frame()->focus = idx;
+			qcii_fire_preset(idx);
+			ui_dirty();
+		}
 		return true;
 	}
 	return false;
 }
 static const char *disp_qcii_title(void) { return "QCII Pager"; }
-static const char *disp_qcii_hint(void) { return "0-9/OK Page  Hold Edit"; }
+static const char *disp_qcii_hint(void) { return "1-9/OK Page  * Edit  0 Add"; }
 static const ui_scr_def_t disp_qcii_screen = {
 	.name = "disp_qcii", .flags = SF_LIST | SF_FIELD, .title = disp_qcii_title, .hint_fn = disp_qcii_hint,
 	.count = disp_qcii_count, .item = disp_qcii_item, .select = disp_qcii_select, .key = disp_qcii_key,
 };
 
-// --- QCII Preset Editor (Tone A/B Hz, Tone A/B ms, Gap ms, Long Tone, Long ms) ---
-static uint16_t disp_qcii_edit_count(void) { return 7; }
+// --- QCII Preset Editor (Name, Tone 1 Hz/ms, Tone 2 Hz/ms, Gap ms, Format 1/2 | Long 1 | Long 2, Save, Delete) ---
+static void qcii_save_draft(void)
+{
+	if (qcii_draft.name[0] == 0)
+		str_copy(qcii_draft.name, sizeof qcii_draft.name, "Preset");
+	if (qcii_edit_is_new) {
+		if (fm_sig_qcii_preset_add(&qcii_draft)) {
+			qcii_edit_idx = (uint8_t)(fm_sig_qcii_preset_count() - 1u);
+			qcii_edit_is_new = false;
+		}
+	} else {
+		*fm_sig_qcii_preset_mut(qcii_edit_idx) = qcii_draft;
+	}
+	qcii_dirty = false;
+}
+
+static void qcii_name_done(void)
+{
+	qcii_dirty = true;
+}
+
+static uint16_t disp_qcii_edit_count(void) { return qcii_edit_is_new ? 8u : 9u; }
+
 static void disp_qcii_edit_item(uint16_t i, ui_item_t *it)
 {
-	static const char *const lbl[7] = {
-		"Tone A Hz", "Tone B Hz", "Tone A ms", "Gap ms", "Tone B ms", "Long Tone", "Long ms"
+	static const char *const lbl[9] = {
+		"Name", "Tone 1 (Hz)", "Tone 1 len", "Tone 2 (Hz)", "Tone 2 len",
+		"Gap", "Format", "Save", "Delete"
 	};
-	const qcii_preset_t *p = &fm_sig_qcii_presets()[qcii_edit_idx < QCII_PRESETS_MAX ? qcii_edit_idx : 0u];
-	str_copy(it->label, sizeof it->label, i < 7u ? lbl[i] : "");
+	static const char *const fmts[3] = { "1/2", "Long 1", "Long 2" };
+	str_copy(it->label, sizeof it->label, i < 9u ? lbl[i] : "");
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
-	switch (i) {
-	case 0: sb_dhz(&b, p->tone_a_dhz); break;
-	case 1: sb_dhz(&b, p->tone_b_dhz); break;
-	case 2: sb_u32(&b, p->a_ms, 1); sb_str(&b, " ms"); break;
-	case 3: sb_u32(&b, p->gap_ms, 1); sb_str(&b, " ms"); break;
-	case 4: sb_u32(&b, p->b_ms, 1); sb_str(&b, " ms"); break;
-	case 5: sb_str(&b, p->fmt == QCII_FMT_LONG ? "On" : "Off"); break;
-	case 6: sb_u32(&b, p->long_ms, 1); sb_str(&b, " ms"); break;
-	default: break;
+	if (qcii_num_row == (int8_t)i) {
+		it->flags |= UI_ITEM_EDIT;
+		sb_str(&b, qcii_num_buf);
+		sb_chr(&b, '|');
+	} else {
+		switch (i) {
+		case 0: sb_str(&b, qcii_draft.name); break;
+		case 1: sb_dhz(&b, qcii_draft.tone_a_dhz); break;
+		case 2: sb_u32(&b, qcii_draft.a_ms, 1); sb_str(&b, " ms"); break;
+		case 3: sb_dhz(&b, qcii_draft.tone_b_dhz); break;
+		case 4: sb_u32(&b, qcii_draft.b_ms, 1); sb_str(&b, " ms"); break;
+		case 5: sb_u32(&b, qcii_draft.gap_ms, 1); sb_str(&b, " ms"); break;
+		case 6: sb_str(&b, fmts[qcii_draft.fmt < 3u ? qcii_draft.fmt : 0u]); break;
+		case 7: if (qcii_dirty) it->flags |= UI_ITEM_TEMP; break;
+		case 8: it->flags |= UI_ITEM_WARN; break;
+		default: break;
+		}
 	}
 	if (ui_st.menu_large && it->value[0] != 0) {
 		size_t n = strlen(it->label);
@@ -10138,29 +10634,198 @@ static void disp_qcii_edit_item(uint16_t i, ui_item_t *it)
 		}
 	}
 }
+
+static uint16_t parse_dhz_str(const char *s, uint16_t fallback)
+{
+	if (!s || !*s) return fallback;
+	uint32_t whole = 0, frac = 0;
+	bool dot = false;
+	for (const char *p = s; *p; p++) {
+		if (*p == '.') { dot = true; continue; }
+		if (*p >= '0' && *p <= '9') {
+			if (!dot) whole = whole * 10u + (uint32_t)(*p - '0');
+			else if (frac == 0) frac = (uint32_t)(*p - '0');
+		}
+	}
+	uint32_t dhz = whole * 10u + frac;
+	if (dhz > 35000u) dhz = 35000u;
+	return (uint16_t)dhz;
+}
+
+static uint16_t parse_u16_str(const char *s, uint16_t lo, uint16_t hi, uint16_t fallback)
+{
+	if (!s || !*s) return fallback;
+	uint32_t v = 0;
+	for (const char *p = s; *p; p++) {
+		if (*p >= '0' && *p <= '9') v = v * 10u + (uint32_t)(*p - '0');
+	}
+	if (v < lo) v = lo;
+	if (v > hi) v = hi;
+	return (uint16_t)v;
+}
+
+static void qcii_commit_num(void)
+{
+	if (qcii_num_row == 1) qcii_draft.tone_a_dhz = parse_dhz_str(qcii_num_buf, qcii_draft.tone_a_dhz);
+	else if (qcii_num_row == 2) qcii_draft.a_ms = parse_u16_str(qcii_num_buf, 100u, 10000u, qcii_draft.a_ms);
+	else if (qcii_num_row == 3) qcii_draft.tone_b_dhz = parse_dhz_str(qcii_num_buf, qcii_draft.tone_b_dhz);
+	else if (qcii_num_row == 4) qcii_draft.b_ms = parse_u16_str(qcii_num_buf, 100u, 10000u, qcii_draft.b_ms);
+	else if (qcii_num_row == 5) qcii_draft.gap_ms = parse_u16_str(qcii_num_buf, 0u, 5000u, qcii_draft.gap_ms);
+	qcii_num_row = -1;
+	qcii_dirty = true;
+}
+
 static void disp_qcii_edit_select(uint16_t i, bool hold)
 {
-	(void)hold;
-	qcii_preset_t *p = fm_sig_qcii_preset_mut(qcii_edit_idx);
+	if (hold) {
+		if (qcii_num_row >= 0) qcii_commit_num();
+		qcii_save_draft();
+		ui_toast("Saved");
+		ui_pop();
+		return;
+	}
+	if (qcii_num_row == (int8_t)i) {
+		qcii_commit_num();
+		ui_dirty();
+		return;
+	}
 	switch (i) {
-	case 0: p->tone_a_dhz = (p->tone_a_dhz >= 31000u) ? 3000u : (uint16_t)(p->tone_a_dhz + 100u); break;
-	case 1: p->tone_b_dhz = (p->tone_b_dhz >= 31000u) ? 0u : (p->tone_b_dhz == 0u ? 6009u : (uint16_t)(p->tone_b_dhz + 100u)); break;
-	case 2: p->a_ms = (p->a_ms >= 5000u) ? 200u : (uint16_t)(p->a_ms + 200u); break;
-	case 3: p->gap_ms = (p->gap_ms >= 1000u) ? 0u : (uint16_t)(p->gap_ms + 100u); break;
-	case 4: p->b_ms = (p->b_ms >= 5000u) ? 200u : (uint16_t)(p->b_ms + 200u); break;
-	case 5: p->fmt = (p->fmt == QCII_FMT_LONG) ? QCII_FMT_1_3 : QCII_FMT_LONG; break;
-	case 6: p->long_ms = (p->long_ms >= 8000u) ? 1000u : (uint16_t)(p->long_ms + 500u); break;
+	case 0:
+		ui_menus_text(qcii_draft.name, 11, qcii_name_done);
+		break;
+	case 1: case 2: case 3: case 4: case 5: {
+		qcii_num_row = (int8_t)i;
+		sbuf_t b;
+		sb_init(&b, qcii_num_buf, sizeof qcii_num_buf);
+		if (i == 1) { sb_u32(&b, qcii_draft.tone_a_dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, qcii_draft.tone_a_dhz % 10u, 1); }
+		else if (i == 2) sb_u32(&b, qcii_draft.a_ms, 1);
+		else if (i == 3) { sb_u32(&b, qcii_draft.tone_b_dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, qcii_draft.tone_b_dhz % 10u, 1); }
+		else if (i == 4) sb_u32(&b, qcii_draft.b_ms, 1);
+		else sb_u32(&b, qcii_draft.gap_ms, 1);
+		qcii_num_len = (uint8_t)strlen(qcii_num_buf);
+		break;
+	}
+	case 6:
+		qcii_draft.fmt = (uint8_t)((qcii_draft.fmt + 1u) % 3u);
+		qcii_dirty = true;
+		break;
+	case 7:
+		qcii_save_draft();
+		ui_toast("Saved");
+		break;
+	case 8:
+		ui_push(SCR_DISP_QCII_CONFIRM, 1);	// confirm delete
+		break;
 	default: break;
 	}
 	ui_dirty();
 }
-static const char *disp_qcii_edit_title(void)
+
+static bool disp_qcii_edit_key(const input_event_t *ev)
 {
-	return fm_sig_qcii_presets()[qcii_edit_idx < QCII_PRESETS_MAX ? qcii_edit_idx : 0u].name;
+	bool pr = ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT;
+	if (qcii_num_row >= 0) {
+		if (!pr && ev->action != ACT_ENC_STEP)
+			return false;
+		if (ev->action == ACT_SELECT && ev->gesture == GESTURE_PRESS) {
+			qcii_commit_num();
+			ui_dirty();
+			return true;
+		}
+		if (ev->action == ACT_BACK) {
+			if (qcii_num_len > 0) {
+				qcii_num_buf[--qcii_num_len] = 0;
+			} else {
+				qcii_num_row = -1;
+			}
+			ui_dirty();
+			return true;
+		}
+		if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+			if (qcii_num_len < 7u) {
+				qcii_num_buf[qcii_num_len++] = (char)('0' + (ev->action - ACT_DIGIT_0));
+				qcii_num_buf[qcii_num_len] = 0;
+				ui_dirty();
+			}
+			return true;
+		}
+		if ((ev->action == ACT_QUICK || ev->action == ACT_CONTEXT) && (qcii_num_row == 1 || qcii_num_row == 3)) {
+			if (qcii_num_len < 7u && strchr(qcii_num_buf, '.') == NULL) {
+				qcii_num_buf[qcii_num_len++] = '.';
+				qcii_num_buf[qcii_num_len] = 0;
+				ui_dirty();
+			}
+			return true;
+		}
+		int dir = (ev->action == ACT_NAV_UP) ? 1 : (ev->action == ACT_NAV_DOWN) ? -1 :
+			  (ev->action == ACT_ENC_STEP) ? (ev->value > 0 ? 1 : -1) : 0;
+		if (dir != 0) {
+			sbuf_t b;
+			sb_init(&b, qcii_num_buf, sizeof qcii_num_buf);
+			if (qcii_num_row == 1 || qcii_num_row == 3) {
+				int32_t dhz = (int32_t)parse_dhz_str(qcii_num_buf, 6009u) + dir * 10;
+				if (dhz < 0) dhz = 0;
+				if (dhz > 35000) dhz = 35000;
+				sb_u32(&b, (uint32_t)dhz / 10u, 1); sb_chr(&b, '.'); sb_u32(&b, (uint32_t)dhz % 10u, 1);
+			} else {
+				int32_t step = (qcii_num_row == 5) ? 50 : 100;
+				int32_t ms = (int32_t)parse_u16_str(qcii_num_buf, 0u, 10000u, 1000u) + dir * step;
+				if (ms < 0) ms = 0;
+				if (ms > 10000) ms = 10000;
+				sb_u32(&b, (uint32_t)ms, 1);
+			}
+			qcii_num_len = (uint8_t)strlen(qcii_num_buf);
+			ui_dirty();
+			return true;
+		}
+		return true;
+	}
+	if (ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) {
+		if (qcii_dirty) {
+			ui_push(SCR_DISP_QCII_CONFIRM, 0);	// confirm discard unsaved changes
+			return true;
+		}
+		ui_pop();
+		return true;
+	}
+	return false;
 }
+
+static const char *disp_qcii_edit_title(void) { return qcii_edit_is_new ? "New Preset" : qcii_draft.name; }
+static const char *disp_qcii_edit_hint(void) { return "Hold OK Save&Exit  Back"; }
 static const ui_scr_def_t disp_qcii_edit_screen = {
-	.name = "disp_qcii_edit", .flags = SF_LIST, .title = disp_qcii_edit_title,
-	.count = disp_qcii_edit_count, .item = disp_qcii_edit_item, .select = disp_qcii_edit_select,
+	.name = "disp_qcii_edit", .flags = SF_LIST, .title = disp_qcii_edit_title, .hint_fn = disp_qcii_edit_hint,
+	.count = disp_qcii_edit_count, .item = disp_qcii_edit_item, .select = disp_qcii_edit_select, .key = disp_qcii_edit_key,
+};
+
+// --- QCII Preset Confirm (arg 0 = Discard unsaved changes?, arg 1 = Delete preset?) ---
+static uint16_t disp_qcii_conf_count(void) { return 2; }
+static void disp_qcii_conf_item(uint16_t i, ui_item_t *it)
+{
+	if (ui_frame()->arg == 1)
+		str_copy(it->label, sizeof it->label, i == 0 ? "No, keep it" : "Yes, delete preset");
+	else
+		str_copy(it->label, sizeof it->label, i == 0 ? "No, keep editing" : "Yes, discard changes");
+	if (i == 1) it->flags |= UI_ITEM_WARN;
+}
+static void disp_qcii_conf_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	uint16_t kind = ui_frame()->arg;
+	ui_pop();	// leave confirm
+	if (i == 1) {
+		if (kind == 1) {
+			fm_sig_qcii_preset_delete(qcii_edit_idx);
+			ui_toast("Preset deleted");
+		}
+		qcii_dirty = false;
+		ui_pop();	// leave preset editor back to QCII Pager
+	}
+}
+static const char *disp_qcii_conf_title(void) { return ui_frame()->arg == 1 ? "Delete preset?" : "Unsaved changes"; }
+static const ui_scr_def_t disp_qcii_conf_screen = {
+	.name = "disp_qcii_conf", .flags = SF_LIST, .title = disp_qcii_conf_title,
+	.count = disp_qcii_conf_count, .item = disp_qcii_conf_item, .select = disp_qcii_conf_select,
 };
 
 // --- Signaling Log ---
@@ -10190,7 +10855,7 @@ static void disp_log_item(uint16_t i, ui_item_t *it)
 	if (e->kind == FM_LOG_MDC_TX || e->kind == FM_LOG_MDC_RX) {
 		sb_str(&lb, e->kind == FM_LOG_MDC_TX ? "TX " : "RX ");
 		sb_str(&lb, fm_sig_mdc_op_name(e->op, e->arg));
-		sb_hex4(&vb, e->id);
+		sb_mdc4(&vb, e->id);
 	} else {
 		sb_str(&lb, e->kind == FM_LOG_QCII_TX ? "TX QCII" : "RX QCII");
 		sb_u32(&vb, e->id / 10u, 1);
@@ -10227,8 +10892,10 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_SIG_SET] = &sig_set_screen,
 	[SCR_DISPATCH] = &dispatch_screen,
 	[SCR_DISP_MDC] = &disp_mdc_screen,
+	[SCR_DISP_MDC_PICK] = &disp_mdc_pick_screen,
 	[SCR_DISP_QCII] = &disp_qcii_screen,
 	[SCR_DISP_QCII_EDIT] = &disp_qcii_edit_screen,
+	[SCR_DISP_QCII_CONFIRM] = &disp_qcii_conf_screen,
 	[SCR_DISP_LOG] = &disp_log_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK

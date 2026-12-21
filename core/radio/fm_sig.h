@@ -50,10 +50,25 @@ typedef struct {
 // ======================= Quick Call II (Two-Tone) =======================
 
 enum {
-	QCII_FMT_1_3   = 0,	// Standard Motorola: 1.0 s Tone A + 3.0 s Tone B
-	QCII_FMT_FAST  = 1,	// Fast: 0.4 s Tone A + 0.8 s Tone B
-	QCII_FMT_LONG  = 2,	// Group / All-Call: 4.0 s single Long Tone
+	QCII_FMT_1_3   = 0,	// Two-Tone 1/2 (Tone 1 -> Gap -> Tone 2)
+	QCII_FMT_FAST  = 1,	// Long 1 (Preset) / Fast 0.4+0.8s (Global)
+	QCII_FMT_LONG  = 2,	// Long 2 (Preset) / Long Tone (Global)
 };
+
+// Preset-level format choices (1/2, Long 1, Long 2)
+enum {
+	QCII_PFMT_1_2   = 0,	// Tone 1 (a_ms) -> Gap (gap_ms) -> Tone 2 (b_ms)
+	QCII_PFMT_LONG1 = 1,	// Tone 1 continuously (a_ms)
+	QCII_PFMT_LONG2 = 2,	// Tone 2 continuously (b_ms)
+};
+
+typedef struct {
+	bool     valid;
+	uint16_t id;
+	uint8_t  op;
+	uint8_t  arg;
+	uint32_t ms;
+} fm_sig_rx_state_t;
 
 enum {
 	QCII_RX_OFF    = 0,
@@ -139,8 +154,17 @@ typedef struct {
 
 void fm_sig_init(void);
 fm_sig_cfg_t *fm_sig_cfg(void);
+uint8_t fm_sig_qcii_preset_count(void);
+void fm_sig_qcii_preset_set_count(uint8_t n);
 const qcii_preset_t *fm_sig_qcii_presets(void);
 qcii_preset_t *fm_sig_qcii_preset_mut(uint8_t idx);
+bool fm_sig_qcii_preset_add(const qcii_preset_t *p);
+bool fm_sig_qcii_preset_delete(uint8_t idx);
+
+// Live MDC RX state (for MDC1200 Console display)
+const fm_sig_rx_state_t *fm_sig_rx_state(void);
+void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms);
+void fm_sig_rx_clear(void);
 
 // Log access
 uint8_t fm_sig_log_count(void);

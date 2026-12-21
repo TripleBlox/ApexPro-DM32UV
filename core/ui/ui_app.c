@@ -659,6 +659,7 @@ static const char *name_mark;
 
 static uint32_t gps_lost_repop_ms;
 static bool gps_lost_dismissed;
+static bool ca_beep_silenced;	// V3.3: any keypad press silences Call Alert / QCII repeat beeps; OK/Back hides banner
 
 static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, const char *text)
 {
@@ -755,7 +756,32 @@ static void handle_event(const ui_event_t *ev)
 		}
 		sb_u32(&wb, ev->id, 1);
 		banner(UI_BANNER_CALL_ALERT, false, ev->id, "Call Alert", who);
+		ca_beep_silenced = false;
 		ui_svc_beep(UI_BEEP_CALL_ALERT);	// always: a page that rings nowhere is missed (no setting of its own)
+		vibrate(UI_VIBE_CALL);
+		break;
+	}
+	case UI_EV_QCII_PAGE: {
+		// V3.3: QCII Page received -> green Call Alert banner + repeating Call Alert beep until keypress;
+		// banner stays visible until OK or Back is pressed
+		uint16_t ta = (uint16_t)(ev->id & 0xFFFFu);
+		uint16_t tb = (uint16_t)((ev->id >> 16) & 0xFFFFu);
+		char tones[32];
+		sbuf_t tb_s;
+		sb_init(&tb_s, tones, sizeof tones);
+		if (ta != 0) {
+			sb_u32(&tb_s, ta / 10u, 1); sb_chr(&tb_s, '.'); sb_u32(&tb_s, ta % 10u, 1);
+			if (ev->ok || tb == 0) {
+				sb_str(&tb_s, " Hz Long");
+			} else {
+				sb_str(&tb_s, " / ");
+				sb_u32(&tb_s, tb / 10u, 1); sb_chr(&tb_s, '.'); sb_u32(&tb_s, tb % 10u, 1);
+				sb_str(&tb_s, " Hz");
+			}
+		}
+		banner(UI_BANNER_CALL_ALERT, false, 0, ev->ok ? "QCII Group" : "QCII Page", tones);
+		ca_beep_silenced = false;
+		ui_svc_beep(UI_BEEP_CALL_ALERT);
 		vibrate(UI_VIBE_CALL);
 		break;
 	}
@@ -795,8 +821,12 @@ static void handle_event(const ui_event_t *ev)
 	case UI_EV_EMERGENCY:
 		emerg_id = ev->id;
 		strcpy(emerg_name, ev->name);
-		if (stack[sp].scr != SCR_EMERGENCY)
+		if (stack[sp].scr == SCR_DISP_MDC) {
+			// When MDC Console is open, display emergency on the console screen instead of DMR popup
+			fm_sig_rx_record(MDC_OP_EMG, 0x80u, (uint16_t)(ev->id & 0xFFFFu), now);
+		} else if (stack[sp].scr != SCR_EMERGENCY) {
 			ui_push(SCR_EMERGENCY, 0);
+		}
 		wake_req = true;
 		vibrate(UI_VIBE_EMERGENCY);
 		break;
@@ -2281,6 +2311,7 @@ void ui_app_init(void)
 		ui_svc_apx_audio_load(&ui_st.max_vol_att, &ui_st.keep_amp_warm);
 		ui_svc_apx_ind_load(&ui_st.ind_fm_banner, &ui_st.ind_icon_bar, &ui_st.ind_titles);
 	fm_sig_init();
+	ui_svc_apx_kv_load(&ui_st);
 		if (tz >= -12 && tz <= 14)
 			ui_st.dt_tz_offset = tz;
 		ui_st.ip_lock_chan = (ipf & 0x01u) != 0;
@@ -2473,6 +2504,9 @@ void ui_app_key(const input_event_t *ev)
 	last_key_ms = now;
 	last_use_ms = now;
 	off_warned = false;
+	// Any keypad press silences Call Alert / QCII repeating beep cycles (banner remains until OK or Back)
+	if (ui_st.banner.kind == UI_BANNER_CALL_ALERT && ev->gesture == GESTURE_PRESS)
+		ca_beep_silenced = true;
 	if (ev->action == ACT_PTT && ev->gesture == GESTURE_DOWN && ui_st.locked && !ui_st.ptt_locked) {
 		// The input layer kept this press from the radio (Settings > Key lock > PTT when locked)
 		ui_svc_beep(UI_BEEP_ERROR);
@@ -2846,17 +2880,22 @@ void ui_app_key(const input_event_t *ev)
 		return;
 	}
 #endif
-	// A banner that waits for the user is over every screen, not just Home: BACK hides it first, wherever it is
-	if (!typing && ui_st.banner.kind != UI_BANNER_NONE && ui_st.banner.hold && ev->action == ACT_BACK &&
+	// A banner that waits for the user is over every screen, not just Home: BACK or OK hides Call Alert / QCII Page
+	if (!typing && ui_st.banner.kind != UI_BANNER_NONE && ui_st.banner.hold &&
+			(ev->action == ACT_BACK || (ui_st.banner.kind == UI_BANNER_CALL_ALERT && ev->action == ACT_SELECT)) &&
 			ev->gesture == GESTURE_PRESS) {
 		ui_st.banner.kind = UI_BANNER_NONE;
+		ca_beep_silenced = false;
 		dirty = true;
 		return;
 	}
 	// QUICK opens quick settings from any screen; BACK returns to where the user was
 	const ui_scr_def_t *d = ui_scr[stack[sp].scr];
 	if (ev->action == ACT_QUICK && ev->gesture == GESTURE_PRESS && stack[sp].scr != SCR_QUICK &&
-			stack[sp].scr != SCR_DIAG && stack[sp].scr != SCR_HOME && !typing &&
+			stack[sp].scr != SCR_DIAG && stack[sp].scr != SCR_HOME &&
+			stack[sp].scr != SCR_DISP_QCII && stack[sp].scr != SCR_DISP_MDC &&
+			stack[sp].scr != SCR_DISP_MDC_PICK && stack[sp].scr != SCR_DISP_QCII_EDIT &&
+			stack[sp].scr != SCR_SIG_SET && !typing &&
 			!ON_BL_TEST()) {	// * steps the rate in the backlight tests
 		ui_push(SCR_QUICK, 0);
 		return;
@@ -3285,10 +3324,10 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 		priv_rx_id = 0;
 	}
 #endif
-	// Sticky call alert: repeat tone every 5 seconds & blink green LED 1 Hz until banner is dismissed/hidden
+	// Sticky call alert / QCII page: repeat tone every 5 s until any keypad press; LED blinks until banner dismissed
 	static uint32_t ca_repeat_ms;
 	ui_svc_call_alert_led(ui_st.banner.kind == UI_BANNER_CALL_ALERT);
-	if (ui_st.banner.kind == UI_BANNER_CALL_ALERT) {
+	if (ui_st.banner.kind == UI_BANNER_CALL_ALERT && !ca_beep_silenced) {
 		if (ca_repeat_ms == 0) {
 			ca_repeat_ms = now ? now : 1;
 		} else if ((uint32_t)(now - ca_repeat_ms) >= 5000u) {
@@ -3369,7 +3408,9 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 		last_key_ms = now;
 		last_use_ms = now;
 	}
-	if (ui_st.auto_lock_s != 0 && has_unlock_key && !board_no_key_lock() && !ui_st.locked && v->state != RS_TX &&
+	bool on_console = stack[sp].scr == SCR_DISP_MDC || stack[sp].scr == SCR_DISP_QCII ||
+			  stack[sp].scr == SCR_DISP_QCII_EDIT || stack[sp].scr == SCR_DISP_QCII_CONFIRM;
+	if (!on_console && ui_st.auto_lock_s != 0 && has_unlock_key && !board_no_key_lock() && !ui_st.locked && v->state != RS_TX &&
 			now - last_key_ms >= (uint32_t)ui_st.auto_lock_s * 1000u) {
 		set_locked(true);
 	}

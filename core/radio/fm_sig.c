@@ -7,24 +7,26 @@
 static fm_sig_cfg_t g_cfg;
 static fm_sig_log_t g_log[FM_SIG_LOG_MAX];
 static uint8_t g_log_n;
+static fm_sig_rx_state_t g_rx_state;
+static uint8_t g_preset_count = 2u;
 
 static qcii_preset_t g_presets[QCII_PRESETS_MAX] = {
-	{ "All Staff",   10069u,    0u, 1000u, 0u, 3000u, 4000u, QCII_FMT_LONG },
-	{ "Safety",       6009u, 9281u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Flight Line",  7073u, 9537u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Medical",      5691u, 8325u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Ops 1",        6345u, 8810u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Ops 2",        6699u, 9032u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Security",     7468u, 9799u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Command",      5848u, 8555u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Staging",      6174u, 9032u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
-	{ "Custom",       6009u, 9281u, 1000u, 0u, 3000u, 4000u, QCII_FMT_1_3  },
+	{ "All Staff",   10069u,    0u, 4000u, 0u, 3000u, 4000u, QCII_PFMT_LONG1 },
+	{ "Safety",       6009u, 9281u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 3",     7073u, 9537u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 4",     5691u, 8325u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 5",     6345u, 8810u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 6",     6699u, 9032u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 7",     7468u, 9799u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 8",     5848u, 8555u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 9",     6174u, 9032u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
+	{ "Preset 10",    6009u, 9281u, 1000u, 0u, 3000u, 4000u, QCII_PFMT_1_2   },
 };
 
 void fm_sig_init(void)
 {
-	if (g_cfg.mdc_own_id == 0 || g_cfg.mdc_own_id == 0xFFFFu)
-		g_cfg.mdc_own_id = 0x1001u;
+	if (g_cfg.mdc_own_id == 0 || g_cfg.mdc_own_id > 9999u)
+		g_cfg.mdc_own_id = 1001u;
 	if (g_cfg.qcii_a_ms == 0)
 		g_cfg.qcii_a_ms = 1000u;
 	if (g_cfg.qcii_b_ms == 0)
@@ -40,10 +42,47 @@ void fm_sig_init(void)
 }
 
 fm_sig_cfg_t *fm_sig_cfg(void) { return &g_cfg; }
+uint8_t fm_sig_qcii_preset_count(void) { return g_preset_count; }
+void fm_sig_qcii_preset_set_count(uint8_t n) { g_preset_count = n <= QCII_PRESETS_MAX ? n : QCII_PRESETS_MAX; }
 const qcii_preset_t *fm_sig_qcii_presets(void) { return g_presets; }
 qcii_preset_t *fm_sig_qcii_preset_mut(uint8_t idx)
 {
 	return &g_presets[idx < QCII_PRESETS_MAX ? idx : 0u];
+}
+
+bool fm_sig_qcii_preset_add(const qcii_preset_t *p)
+{
+	if (p == NULL || g_preset_count >= QCII_PRESETS_MAX)
+		return false;
+	g_presets[g_preset_count++] = *p;
+	return true;
+}
+
+bool fm_sig_qcii_preset_delete(uint8_t idx)
+{
+	if (idx >= g_preset_count)
+		return false;
+	if (idx + 1u < g_preset_count)
+		memmove(&g_presets[idx], &g_presets[idx + 1u], (size_t)(g_preset_count - idx - 1u) * sizeof g_presets[0]);
+	g_preset_count--;
+	return true;
+}
+
+const fm_sig_rx_state_t *fm_sig_rx_state(void) { return &g_rx_state; }
+
+void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms)
+{
+	g_rx_state.valid = true;
+	g_rx_state.op    = op;
+	g_rx_state.arg   = arg;
+	g_rx_state.id    = id;
+	g_rx_state.ms    = now_ms;
+	fm_sig_log_add(FM_LOG_MDC_RX, op, arg, id, 0, now_ms);
+}
+
+void fm_sig_rx_clear(void)
+{
+	memset(&g_rx_state, 0, sizeof g_rx_state);
 }
 
 uint8_t fm_sig_log_count(void) { return g_log_n; }
@@ -219,19 +258,28 @@ void fm_sig_qcii_tx_start(fm_sig_qcii_tx_t *tx, uint16_t tone_a_dhz, uint16_t to
 			  uint16_t a_ms, uint16_t gap_ms, uint16_t b_ms, uint16_t long_ms, uint8_t fmt)
 {
 	memset(tx, 0, sizeof *tx);
-	tx->tone_a_dhz = tone_a_dhz;
-	tx->tone_b_dhz = (fmt == QCII_FMT_LONG || tone_b_dhz == 0) ? 0u : tone_b_dhz;
-	if (fmt == QCII_FMT_LONG || tx->tone_b_dhz == 0) {
-		uint32_t lms = long_ms > 0 ? long_ms : 4000u;
+	if (fmt == QCII_PFMT_LONG1) {
+		uint32_t lms = a_ms > 0 ? a_ms : (long_ms > 0 ? long_ms : 4000u);
+		tx->tone_a_dhz  = tone_a_dhz;
+		tx->tone_b_dhz  = 0u;
+		tx->samples_a   = lms * 8u;
+		tx->samples_gap = 0u;
+		tx->samples_b   = 0u;
+	} else if (fmt == QCII_PFMT_LONG2) {
+		uint32_t lms = b_ms > 0 ? b_ms : (long_ms > 0 ? long_ms : 4000u);
+		tx->tone_a_dhz  = tone_b_dhz != 0 ? tone_b_dhz : tone_a_dhz;
+		tx->tone_b_dhz  = 0u;
 		tx->samples_a   = lms * 8u;
 		tx->samples_gap = 0u;
 		tx->samples_b   = 0u;
 	} else {
-		uint32_t ams = a_ms > 0 ? a_ms : (fmt == QCII_FMT_FAST ? 400u : 1000u);
-		uint32_t bms = b_ms > 0 ? b_ms : (fmt == QCII_FMT_FAST ? 800u : 3000u);
+		uint32_t ams = a_ms > 0 ? a_ms : 1000u;
+		uint32_t bms = b_ms > 0 ? b_ms : 3000u;
+		tx->tone_a_dhz  = tone_a_dhz;
+		tx->tone_b_dhz  = tone_b_dhz;
 		tx->samples_a   = ams * 8u;
 		tx->samples_gap = (uint32_t)gap_ms * 8u;
-		tx->samples_b   = bms * 8u;
+		tx->samples_b   = tone_b_dhz != 0 ? (bms * 8u) : 0u;
 	}
 	tx->active = tx->tone_a_dhz > 0;
 }

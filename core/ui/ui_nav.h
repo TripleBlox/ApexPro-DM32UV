@@ -54,8 +54,10 @@ typedef enum {
 	SCR_SIG_SET,			// V3.2 Settings > Signaling (MDC1200 & Quick Call II)
 	SCR_DISPATCH,			// V3.2 Tools > Dispatch console hub
 	SCR_DISP_MDC,			// V3.2 Tools > Dispatch > MDC1200 console
+	SCR_DISP_MDC_PICK,		// V3.3 Tools > Dispatch > MDC Target Contact Picker
 	SCR_DISP_QCII,			// V3.2 Tools > Dispatch > QCII Pager console
 	SCR_DISP_QCII_EDIT,		// V3.2 Tools > Dispatch > QCII Preset Editor
+	SCR_DISP_QCII_CONFIRM,		// V3.3 QCII Preset Delete / Unsaved Discard confirmation
 	SCR_DISP_LOG,			// V3.2 Tools > Dispatch > MDC/QCII log
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests

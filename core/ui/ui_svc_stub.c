@@ -319,3 +319,8 @@ __attribute__((weak)) bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t
 	fm_sig_log_add(FM_LOG_QCII_TX, fmt, 0, tone_a_dhz, tone_b_dhz, hal_millis());
 	return tx.active;
 }
+
+__attribute__((weak)) void ui_svc_apx_kv_load(void *ui_state_ptr)
+{
+	(void)ui_state_ptr;
+}

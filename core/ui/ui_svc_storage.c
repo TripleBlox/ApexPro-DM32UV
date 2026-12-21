@@ -74,6 +74,8 @@ _Static_assert(CODEPLUG_CONTACTS_MAX <= 0x7FF, "the crash report's target doesn'
 #endif
 
 #include "dsp/miclimit.h"
+#include "radio/fm_sig.h"
+#include "ui/ui_screens.h"
 
 void ui_svc_apx_load(uint8_t *flags0, int8_t *tz_offset, uint8_t *ip_flags)
 {
@@ -137,6 +139,92 @@ void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bool titles)
 				   (icon_bar ? 0x40u : 0u) |
 				   (titles ? 0x80u : 0u));
 	settings_end(hal_millis());
+}
+
+static uint16_t kv_le16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)p[1] << 8)); }
+
+void ui_svc_apx_kv_load(void *ui_state_ptr)
+{
+	ui_state_t *s = (ui_state_t *)ui_state_ptr;
+	uint8_t buf[260];
+	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_UI, buf, 8) >= 5) {
+		uint8_t f = buf[0];
+		s->batt_icon_only = (f & 0x01u) != 0;
+		s->menu_large     = (f & 0x02u) != 0;
+		s->dt_gps_fix     = (f & 0x04u) != 0;
+		s->dt_12h         = (f & 0x08u) != 0;
+		s->ind_fm_banner  = (f & 0x10u) != 0;
+		s->ind_icon_bar   = (f & 0x20u) != 0;
+		s->ind_titles     = (f & 0x40u) != 0;
+		s->large_text     = (f & 0x80u) != 0;
+		s->dt_tz_offset   = (int8_t)buf[1];
+		if (buf[4] <= 90u) s->low_batt_pct = buf[4];
+	}
+	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_AUDIO, buf, 8) >= 5) {
+		s->rx_profile    = buf[0] & 3u;
+		s->rx_leveling   = (buf[1] & 0x01u) != 0;
+		s->keep_amp_warm = (buf[1] & 0x02u) != 0;
+		s->max_vol_att   = buf[2] <= 9u ? buf[2] : 0u;
+		rx_audio_profile  = s->rx_profile;
+		rx_audio_leveling = s->rx_leveling ? 1u : 0u;
+		rx_max_vol_att    = s->max_vol_att;
+		keep_amp_warm_on  = s->keep_amp_warm ? 1u : 0u;
+	}
+	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_IDIOT, buf, 8) >= 5) {
+		uint8_t ip = buf[0];
+		s->ip_lock_chan      = (ip & 0x01u) != 0;
+		s->ip_unlock_side    = (ip & 0x02u) != 0;
+		s->ip_unlock_menubar = (ip & 0x04u) != 0;
+		s->ip_unlock_p1p2    = (ip & 0x08u) != 0;
+		s->ip_lock_emerg     = (ip & 0x10u) != 0;
+		if (buf[1] >= '0' && buf[1] <= '9') {
+			memcpy(s->idiot_pin, &buf[1], 4);
+			s->idiot_pin[4] = '\0';
+		}
+	}
+	fm_sig_cfg_t *c = fm_sig_cfg();
+	if (codeplug_kv_get(CODEPLUG_KEY_APX_MDC, buf, 8) >= 6) {
+		uint16_t id = kv_le16(&buf[0]);
+		if (id >= 1u && id <= 0xFFFEu) c->mdc_own_id = id;
+		c->fm_sig_mode   = buf[2] & 3u;
+		c->mdc_ptt_id    = buf[3] & 3u;
+		c->mdc_rx_decode = (buf[4] & 0x01u) != 0;
+		c->mdc_dos_mute  = (buf[4] & 0x02u) != 0;
+		c->mdc_respond   = (buf[4] & 0x04u) != 0;
+		c->mdc_emg_mode  = buf[5] < 3u ? buf[5] : 0u;
+	}
+	if (codeplug_kv_get(CODEPLUG_KEY_APX_QCII, buf, 18) >= 18) {
+		c->qcii_fmt        = buf[0] < 3u ? buf[0] : 0u;
+		c->qcii_rx_mode    = buf[1] < 3u ? buf[1] : 0u;
+		c->qcii_reset      = buf[2] < 3u ? buf[2] : 0u;
+		c->qcii_a_ms       = kv_le16(&buf[4]);
+		c->qcii_gap_ms     = kv_le16(&buf[6]);
+		c->qcii_b_ms       = kv_le16(&buf[8]);
+		c->qcii_long_ms    = kv_le16(&buf[10]);
+		c->qcii_rx_a_dhz   = kv_le16(&buf[12]);
+		c->qcii_rx_b_dhz   = kv_le16(&buf[14]);
+		c->qcii_rx_grp_dhz = kv_le16(&buf[16]);
+	}
+	if (codeplug_kv_get(CODEPLUG_KEY_APX_QCII_PRESETS, buf, 260) >= 260) {
+		uint8_t active_n = 0;
+		for (uint8_t i = 0; i < QCII_PRESETS_MAX; i++) {
+			const uint8_t *r = &buf[i * 26u];
+			qcii_preset_t *p = fm_sig_qcii_preset_mut(i);
+			memcpy(p->name, r, 11);
+			p->name[11]   = '\0';
+			p->tone_a_dhz = kv_le16(&r[12]);
+			p->tone_b_dhz = kv_le16(&r[14]);
+			p->a_ms       = kv_le16(&r[16]);
+			p->gap_ms     = kv_le16(&r[18]);
+			p->b_ms       = kv_le16(&r[20]);
+			p->long_ms    = kv_le16(&r[22]);
+			p->fmt        = r[24] < 3u ? r[24] : 0u;
+			if (p->name[0] != '\0' && (p->tone_a_dhz != 0 || p->tone_b_dhz != 0))
+				active_n = (uint8_t)(i + 1u);
+		}
+		if (active_n > 0)
+			fm_sig_qcii_preset_set_count(active_n);
+	}
 }
 
 uint32_t ui_svc_feat_storage(void)

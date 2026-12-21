@@ -28,6 +28,14 @@
 #define CODEPLUG_KEY_SIG_END	0x0008u		// record: ... of its end
 #define CODEPLUG_KEY_SIG_IDLE	0x0009u		// record: ... of a reception's end
 
+// DM32-APX extended CPS settings (0x0F01-0x0F06, written by DM32-APX Web CPS)
+#define CODEPLUG_KEY_APX_UI           0x0F01u	// 8B: flags, tz_offset, theme, brightness, low_batt_pct
+#define CODEPLUG_KEY_APX_AUDIO        0x0F02u	// 8B: rx_profile, flags, max_vol_att, mic_gain, tone_volume
+#define CODEPLUG_KEY_APX_IDIOT        0x0F03u	// 8B: ip_flags, pin[4]
+#define CODEPLUG_KEY_APX_MDC          0x0F04u	// 8B: own_id(u16), fm_sig_mode, ptt_id, flags, emg_mode
+#define CODEPLUG_KEY_APX_QCII         0x0F05u	// 18B: fmt, rx_mode, reset, rsv, a_ms, gap_ms, b_ms, long_ms, rx_a, rx_b, rx_grp
+#define CODEPLUG_KEY_APX_QCII_PRESETS 0x0F06u	// 260B: 10 x 26B QCII presets (0-9)
+
 // Key families (record lists): record n is base + n (docs/spec/channel-modes.md 3). Every range is reserved whole,
 // so a later mode never renumbers
 #define CODEPLUG_KEY_SYSTEM	0x0100u		// system records (0x0100-0x01FF)

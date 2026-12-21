@@ -555,6 +555,7 @@ typedef enum {
 				// says why
 	UI_EV_CODEPLUG_FOREIGN,	// a codeplug write is held: ask what to do with another firmware's codeplug
 	UI_EV_APRS_MESSAGE,	// an APRS message addressed to us: name = sender callsign, text = message text
+	UI_EV_QCII_PAGE,	// V3.3 Quick Call II page received: id = tone_a_dhz | (tone_b_dhz << 16), ok = is_group
 } ui_event_kind_t;
 
 typedef struct {
@@ -600,5 +601,7 @@ bool ui_svc_ab_key(void);
 bool ui_svc_fm_sig_send_mdc(uint8_t op, uint8_t arg, uint16_t target_id);
 bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms, uint16_t gap_ms,
 			     uint16_t b_ms, uint16_t long_ms, uint8_t fmt);
+// Load extended DM32-APX Web CPS settings from codeplug RFKV sector (0x0E000) into ui_st & fm_sig
+void ui_svc_apx_kv_load(void *ui_state_ptr);
 
 #endif
