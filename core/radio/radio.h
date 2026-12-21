@@ -910,4 +910,9 @@ bool radio_view_wakes(const radio_view_t *v);
 uint32_t radio_hotspot_serial(void);
 #endif
 
+// V3.4 FM Signaling (MDC1200 & Quick Call II) real over-the-air FM TX requests
+bool radio_req_fm_sig_mdc(uint8_t op, uint8_t arg, uint16_t target_id);
+bool radio_req_fm_sig_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms, uint16_t gap_ms,
+			   uint16_t b_ms, uint16_t long_ms, uint8_t fmt);
+
 #endif

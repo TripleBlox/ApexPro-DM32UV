@@ -785,6 +785,30 @@ static void handle_event(const ui_event_t *ev)
 		vibrate(UI_VIBE_CALL);
 		break;
 	}
+	case UI_EV_MDC_RX: {
+		// V3.4: Real over-the-air MDC1200 packet decoded on FM
+		uint8_t op = (uint8_t)(ev->index >> 8);
+		if (op == MDC_OP_SELCALL) {
+			ui_st.mdc_banner_kind  = 1;
+			ui_st.mdc_banner_id    = (uint16_t)ev->id;
+			ui_st.mdc_banner_until = now + 8000u;
+			ui_svc_beep(UI_BEEP_MESSAGE);
+			vibrate(UI_VIBE_CALL);
+		} else if (op == MDC_OP_CALL_ALERT) {
+			char who[32];
+			sbuf_t wb;
+			sb_init(&wb, who, sizeof wb);
+			sb_str(&wb, "MDC ID ");
+			sb_u32(&wb, ev->id, 4);
+			banner(UI_BANNER_CALL_ALERT, false, ev->id, "MDC Call Alert", who);
+			ca_beep_silenced = false;
+			ui_svc_beep(UI_BEEP_CALL_ALERT);
+			vibrate(UI_VIBE_CALL);
+		}
+		wake_req = true;
+		ui_dirty();
+		break;
+	}
 	case UI_EV_PRIVATE_CALL: {
 		char who[48];
 		sbuf_t wb;

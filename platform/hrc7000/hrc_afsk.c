@@ -28,6 +28,8 @@ static const hrc_afsk_board_t *hooks;
 static afsk_mod_t mod;
 static const uint8_t *tones;
 static uint16_t nbits;
+static hal_afsk_pcm_fn pcm_gen;
+static void *pcm_ctx;
 static int16_t amp;
 static volatile bool busy;
 static bool routed;
@@ -47,7 +49,8 @@ static void fill(void)
 			if (done) {
 				return;
 			}
-			size_t n = afsk_mod(&mod, tones, nbits, amp, chunk, C7_PROMPT_CHUNK);
+			size_t n = pcm_gen != NULL ? pcm_gen(chunk, C7_PROMPT_CHUNK, amp, pcm_ctx)
+						   : afsk_mod(&mod, tones, nbits, amp, chunk, C7_PROMPT_CHUNK);
 			if (n == 0) {
 				done = true;
 				return;
@@ -140,11 +143,41 @@ static bool tx_start(const uint8_t *t, uint16_t n, uint16_t baud, uint16_t mark,
 	if (!route(true)) {
 		return false;
 	}
+	pcm_gen = NULL;
+	pcm_ctx = NULL;
 	tones = t;
 	nbits = n;
 	int32_t a = (int32_t)level * hooks->amp_per_level;
 	amp = (int16_t)(a > 32000 ? 32000 : a);
 	afsk_mod_init(&mod, 8000u);
+	done = false;
+	pending = false;
+	drain = 0;
+	if (!irq_set) {
+		hrc_irq_register(IRQ_TIMER4, tick);
+		hrc_irq_enable(IRQ_TIMER4, true);
+		irq_set = true;
+	}
+	fill();
+	busy = true;
+	hrc_timer_periodic(TIMER_AFSK, TICK_US);
+	return true;
+}
+
+static bool tx_pcm_start(hal_afsk_pcm_fn gen, void *ctx, uint8_t level)
+{
+	if (modem == NULL || busy || gen == NULL) {
+		return false;
+	}
+	if (!route(true)) {
+		return false;
+	}
+	pcm_gen = gen;
+	pcm_ctx = ctx;
+	tones = NULL;
+	nbits = 0;
+	int32_t a = (int32_t)level * hooks->amp_per_level;
+	amp = (int16_t)(a > 32000 ? 32000 : a);
 	done = false;
 	pending = false;
 	drain = 0;
@@ -169,6 +202,8 @@ static void tx_stop(void)
 	uint32_t s = hrc_irq_save();
 	hrc_timer_stop(TIMER_AFSK);
 	busy = false;
+	pcm_gen = NULL;
+	pcm_ctx = NULL;
 	hrc_irq_restore(s);
 	if (routed) {
 		route(false);
@@ -177,6 +212,7 @@ static void tx_stop(void)
 
 const hal_afsk_t hrc_afsk = {
 	.tx_start = tx_start,
+	.tx_pcm_start = tx_pcm_start,
 	.tx_busy = tx_busy,
 	.tx_stop = tx_stop,
 	HRC_FM_RX_AFSK,

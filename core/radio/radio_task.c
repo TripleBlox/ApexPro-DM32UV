@@ -799,6 +799,34 @@ static void post_pair(uint8_t type, int32_t arg, uint32_t arg2, TickType_t wait)
 #if CONFIG_DMR || CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF
 void radio_req_mode(uint8_t mode) { post(RREQ_MODE, mode, 0); }
 #endif
+
+bool radio_req_fm_sig_mdc(uint8_t op, uint8_t arg, uint16_t target_id)
+{
+	if (requests == NULL)
+		return false;
+	int32_t packed = (int32_t)(((uint32_t)op << 24) | ((uint32_t)arg << 16) | (uint32_t)target_id);
+	radio_req_t req = { .type = RREQ_FM_SIG_MDC, .arg = packed, .arg2 = 0 };
+	return send(&req, pdMS_TO_TICKS(50));
+}
+
+bool radio_req_fm_sig_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms, uint16_t gap_ms,
+			   uint16_t b_ms, uint16_t long_ms, uint8_t fmt)
+{
+	if (requests == NULL || tone_a_dhz == 0)
+		return false;
+	fm_sig_qcii_req_t q = {
+		.tone_a_dhz = tone_a_dhz,
+		.tone_b_dhz = tone_b_dhz,
+		.a_ms       = a_ms,
+		.gap_ms     = gap_ms,
+		.b_ms       = b_ms,
+		.long_ms    = long_ms,
+		.fmt        = fmt,
+	};
+	fm_sig_qcii_arm_req(&q);
+	radio_req_t req = { .type = RREQ_FM_SIG_QCII, .arg = 0, .arg2 = 0 };
+	return send(&req, pdMS_TO_TICKS(50));
+}
 #if CONFIG_RADIO_DETOUR
 bool radio_req_detour(uint8_t op, uint32_t backstop_ms)
 {

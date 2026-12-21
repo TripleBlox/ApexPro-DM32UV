@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "radio/radio.h"
+#include "radio/fm_sig.h"
 #include "radio/radio_squelch.h"
 #include "radio/scan.h"
 #include "radio/battery.h"
@@ -217,6 +218,8 @@ typedef enum {
 #if CONFIG_RADIO_DETOUR
 	RREQ_DETOUR,		// a detour: arg RADIO_DETOUR_MARK (arg2: backstop ms) or _RETURN
 #endif
+	RREQ_FM_SIG_MDC,	// V3.4 FM Signaling: arg = (op << 24) | (arg << 16) | target_id
+	RREQ_FM_SIG_QCII,	// V3.4 FM Signaling: autonomous QCII two-tone/long-tone TX
 	// New request types go above
 
 	RREQ_COUNT		// KEEP LAST: sizes req_flags[] (radio_sm.c)
@@ -677,6 +680,16 @@ typedef struct {
 #if CONFIG_SYNTH_LOCK
 	uint8_t unlock_polls;	// status polls in a row whose lock disagrees with view.rx_unlocked
 #endif
+	// V3.4 FM Signaling (MDC1200 & Quick Call II) real FM TX/RX state
+	uint8_t fmsig_phase;		// 0=off, 1=PTT BOT wait, 2=PTT BOT send, 3=PTT EOT send, 4=Auto keyup, 5=Auto send
+	bool fmsig_is_qcii;		// true while auto send is QCII (else MDC1200)
+	bool fmsig_rx_on;		// true while board.afsk->rx_start() is owned by FM signaling
+	uint32_t fmsig_ms;		// phase start timestamp
+	uint32_t fmsig_ack_due_ms;	// delayed Auto-ACK timestamp (0 = none)
+	fm_sig_mdc_tx_t fmsig_mdc_tx;
+	fm_sig_qcii_tx_t fmsig_qcii_tx;
+	fm_sig_mdc_rx_t fmsig_mdc_rx;
+	fm_sig_qcii_rx_t fmsig_qcii_rx;
 } radio_sm_t;
 
 // Start-up: the codeplug and the settings (core/settings): the saved zone, channel or VFO, else zone 0 and its

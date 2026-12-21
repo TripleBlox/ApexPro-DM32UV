@@ -889,6 +889,15 @@ static void outputs(radio_sm_t *sm)
 	bool tx = sm->view.state == RS_TX;
 	bool fm = sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot && !parked(&sm->view.ch);
 	bool open = !tx && fm && (sm->view.monitor || sm->view.state == RS_RX || (sm->view.state == RS_TX_DENIED && sm->deny_rx));
+	// V3.4: QCII Pager Mute holds FM speaker silent until a matching page unmutes it (Monitor overrides)
+	{
+		const fm_sig_cfg_t *fsc = fm_sig_cfg();
+		if (open && fm && !sm->view.monitor &&
+		    (fsc->fm_sig_mode == FM_SIG_MODE_QCII || fsc->fm_sig_mode == FM_SIG_MODE_BOTH) &&
+		    fsc->qcii_rx_mode == QCII_RX_PAGER && !sm->fmsig_qcii_rx.unmuted) {
+			open = false;
+		}
+	}
 	bool green = open;
 	bool digital_rx = false;
 #if CONFIG_P25
@@ -1142,6 +1151,12 @@ static void tune(radio_sm_t *sm, uint32_t now_ms)
 		aprs_rx_release();
 	}
 #endif
+	// V3.4: Release FM signaling RX audio capture before mode/channel change
+	if (sm->fmsig_rx_on) {
+		if (board.afsk != NULL && board.afsk->rx_stop != NULL)
+			board.afsk->rx_stop();
+		sm->fmsig_rx_on = false;
+	}
 	if (radio_listen_band(sm->view.ch.rx_hz)) {
 		// AM or broadcast there, whatever the channel says; the VFO stays FM when it leaves the band. The channel's
 		// own mode follows, so FM there is not a temporary change (dual watch brings a pane back already FM)
@@ -1753,7 +1768,7 @@ static uint8_t tx_check(const radio_sm_t *sm)
 	const channel_t *ch = &sm->view.ch;
 	// A trunked channel's frequencies are the system's: checked when it keys (p25t_tick, p25t_burst)
 	bool trunk = ch->kind == CODEPLUG_KIND_P25_TRUNK;
-	if (sm->set.tx_inhibit || (!trunk && !tx_limit_allows(ch->tx_hz))) {
+	if (sm->set.tx_inhibit || fm_sig_cfg()->mdc_stunned || (!trunk && !tx_limit_allows(ch->tx_hz))) {
 		return TXDENY_INHIBIT;		// the test TX limit denies PTT as the inhibit does
 	}
 #if CONFIG_AM_RX
@@ -6500,7 +6515,7 @@ void radio_sm_shown_view(const radio_sm_t *sm, radio_view_t *v) { (void)sm; (voi
 
 static bool aprs_can_start(const radio_sm_t *sm)
 {
-	if (sm->aprs_phase != APRS_RF_OFF || sm->ptt || sm->hotspot || (sm->view.state != RS_IDLE && !(sm->view.state == RS_RX && bcast_listening(sm))) ||
+	if (sm->aprs_phase != APRS_RF_OFF || sm->fmsig_phase != 0u || sm->ptt || sm->hotspot || (sm->view.state != RS_IDLE && !(sm->view.state == RS_RX && bcast_listening(sm))) ||
 	    sm->view.monitor || sm->power_off_req || sm->set.tx_inhibit || sm->batt.level == BATT_CRITICAL || board.afsk == NULL ||
 	    board.afsk->tx_start == NULL || (board.afsk->tx_ready != NULL && !board.afsk->tx_ready())) {
 		return false;
@@ -6602,6 +6617,11 @@ static void aprs_rf_start(radio_sm_t *sm, uint32_t now_ms)
 	static const subtone_t none = { TONE_NONE, 0 };
 	if (!aprs_rf_take(&sm->aprs_job, now_ms)) {
 		return;
+	}
+	if (sm->fmsig_rx_on) {
+		if (board.afsk != NULL && board.afsk->rx_stop != NULL)
+			board.afsk->rx_stop();
+		sm->fmsig_rx_on = false;
 	}
 #if CONFIG_SCAN && CONFIG_DUAL_WATCH
 	if (dual_running(sm)) {
@@ -6847,10 +6867,13 @@ static inline void dtmf_cancel(radio_sm_t *sm, uint32_t now_ms) { (void)sm; (voi
 static void tail_cancel(radio_sm_t *sm);
 #endif
 
+static void fmsig_tx_cancel(radio_sm_t *sm);
+
 // Back to receive after an FM transmission (PTT released, roger beep done, burst released)
 // keyed: DMR per-burst keying is still armed (dmr_follow releases it), so no tx_off here
 static void fm_tx_end(radio_sm_t *sm, bool keyed, uint32_t now_ms)
 {
+	fmsig_tx_cancel(sm);
 #if CONFIG_FM_TX_TONES
 	sm->burst_timed = sm->burst_held = sm->burst_key_owned = false;
 	sm->burst_ms = sm->burst_end_ms = 0;
@@ -7155,6 +7178,300 @@ static void fm_prekey_poll(radio_sm_t *sm, uint32_t now_ms)
 	sm->fm_pre_go = 0;
 }
 #endif
+
+// ======================= V3.4 Real FM Signaling (MDC1200 & Quick Call II) =======================
+
+enum {
+	FMSIG_OFF          = 0,
+	FMSIG_PTT_BOT_WAIT = 1,	// waiting PA settle after PTT key_tx
+	FMSIG_PTT_BOT_SEND = 2,	// sending BOT MDC1200 via board.afsk->tx_pcm_start
+	FMSIG_PTT_EOT_SEND = 3,	// sending EOT MDC1200 after PTT release, before roger/unkey
+	FMSIG_AUTO_KEYUP   = 4,	// waiting PA settle for autonomous MDC/QCII TX
+	FMSIG_AUTO_SEND    = 5,	// sending autonomous MDC/QCII via board.afsk->tx_pcm_start
+};
+
+static uint8_t fmsig_tx_level(const radio_sm_t *sm)
+{
+	// 25 kHz Wide: level 45 (~2.9 kHz peak dev); 12.5 kHz Narrow: level 28 (~1.8 kHz peak dev)
+	return sm->view.ch.bw == RADIO_BW_25K ? 45u : 28u;
+}
+
+static size_t fmsig_mdc_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)
+{
+	fm_sig_mdc_tx_t *tx = (fm_sig_mdc_tx_t *)ctx;
+	tx->amp = amp;
+	return fm_sig_mdc_tx_samples(tx, out, max);
+}
+
+static size_t fmsig_qcii_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)
+{
+	fm_sig_qcii_tx_t *tx = (fm_sig_qcii_tx_t *)ctx;
+	tx->amp = amp;
+	return fm_sig_qcii_tx_samples(tx, out, max);
+}
+
+static bool fmsig_mdc_ptt_on(void)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	return c->mdc_ptt_id != MDC_PTT_OFF &&
+	       (c->fm_sig_mode == FM_SIG_MODE_MDC || c->fm_sig_mode == FM_SIG_MODE_BOTH);
+}
+
+static bool fmsig_mdc_rx_on(void)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	return c->mdc_rx_decode &&
+	       (c->fm_sig_mode == FM_SIG_MODE_MDC || c->fm_sig_mode == FM_SIG_MODE_BOTH);
+}
+
+static bool fmsig_qcii_rx_on(void)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	return c->qcii_rx_mode != QCII_RX_OFF &&
+	       (c->fm_sig_mode == FM_SIG_MODE_QCII || c->fm_sig_mode == FM_SIG_MODE_BOTH);
+}
+
+static void fmsig_rx_stop(radio_sm_t *sm)
+{
+	if (sm->fmsig_rx_on) {
+		if (board.afsk != NULL && board.afsk->rx_stop != NULL)
+			board.afsk->rx_stop();
+		sm->fmsig_rx_on = false;
+	}
+}
+
+static void fmsig_tx_cancel(radio_sm_t *sm)
+{
+	if (sm->fmsig_phase == FMSIG_PTT_BOT_SEND ||
+	    sm->fmsig_phase == FMSIG_PTT_EOT_SEND ||
+	    sm->fmsig_phase == FMSIG_AUTO_SEND) {
+		if (board.afsk != NULL && board.afsk->tx_stop != NULL)
+			board.afsk->tx_stop();
+	}
+	sm->fmsig_phase = FMSIG_OFF;
+	sm->fmsig_is_qcii = false;
+}
+
+static void fmsig_ptt_bot_start(radio_sm_t *sm, uint32_t now_ms)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	if (board.afsk == NULL || board.afsk->tx_pcm_start == NULL || sm->host_audio || !fmsig_mdc_ptt_on())
+		return;
+	if (c->mdc_ptt_id != MDC_PTT_PRE && c->mdc_ptt_id != MDC_PTT_BOTH)
+		return;
+	mdc_pkt_t pkt = { .op = MDC_OP_PTT_ID, .arg = MDC_ARG_BOT, .id = c->mdc_own_id };
+	fm_sig_mdc_tx_start(&sm->fmsig_mdc_tx, &pkt);
+	if (!sm->fmsig_mdc_tx.active)
+		return;
+	fm_sig_log_add(FM_LOG_MDC_TX, MDC_OP_PTT_ID, MDC_ARG_BOT, c->mdc_own_id, 0, now_ms);
+	sm->fmsig_phase = FMSIG_PTT_BOT_WAIT;
+	sm->fmsig_is_qcii = false;
+	sm->fmsig_ms = now_ms;
+}
+
+static bool fmsig_ptt_eot_start(radio_sm_t *sm, uint32_t now_ms)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	fmsig_tx_cancel(sm);
+	if (board.afsk == NULL || board.afsk->tx_pcm_start == NULL || sm->host_audio || !fmsig_mdc_ptt_on())
+		return false;
+	if (c->mdc_ptt_id != MDC_PTT_POST && c->mdc_ptt_id != MDC_PTT_BOTH)
+		return false;
+	mdc_pkt_t pkt = { .op = MDC_OP_PTT_ID, .arg = MDC_ARG_EOT, .id = c->mdc_own_id };
+	fm_sig_mdc_tx_start(&sm->fmsig_mdc_tx, &pkt);
+	if (!sm->fmsig_mdc_tx.active)
+		return false;
+	if (!board.afsk->tx_pcm_start(fmsig_mdc_pcm_cb, &sm->fmsig_mdc_tx, fmsig_tx_level(sm)))
+		return false;
+	fm_sig_log_add(FM_LOG_MDC_TX, MDC_OP_PTT_ID, MDC_ARG_EOT, c->mdc_own_id, 0, now_ms);
+	sm->fmsig_phase = FMSIG_PTT_EOT_SEND;
+	sm->fmsig_is_qcii = false;
+	sm->fmsig_ms = now_ms;
+	return true;
+}
+
+static bool fmsig_auto_key(radio_sm_t *sm, bool is_qcii, uint32_t now_ms)
+{
+	if (board.afsk == NULL || board.afsk->tx_pcm_start == NULL || sm->hotspot || sm->ptt ||
+	    sm->view.state == RS_TX || sm->fmsig_phase != FMSIG_OFF || sm->view.ch.mode != RADIO_MODE_FM)
+		return false;
+#if CONFIG_APRS_AFSK
+	if (sm->aprs_phase != APRS_RF_OFF)
+		return false;
+#endif
+	uint8_t deny_why = tx_check(sm);
+	if (deny_why != TXDENY_NONE && deny_why != TXDENY_BUSY)
+		return false;
+	end_reception(sm, now_ms);
+	fmsig_rx_stop(sm);
+	sm->view.state = RS_TX;
+	sm->view.tx_auto = true;
+	sm->view.last_tx_ms = now_ms != 0 ? now_ms : 1;
+	sm->view.tx_deny = TXDENY_NONE;
+	sm->view.tx_elapsed_ms = 0;
+	sm->tx_start_ms = now_ms;
+	outputs(sm);
+	changed(sm);
+	const channel_t *ch = &sm->view.ch;
+	if (!key_tx(sm, ch->tx_hz, (radio_bw_t)ch->bw, sm->view.power, &ch->tx_tone)) {
+		fm_tx_end(sm, false, now_ms);
+		return false;
+	}
+	sm->fmsig_phase = FMSIG_AUTO_KEYUP;
+	sm->fmsig_is_qcii = is_qcii;
+	sm->fmsig_ms = now_ms;
+	return true;
+}
+
+static void fmsig_req_mdc(radio_sm_t *sm, int32_t packed, uint32_t now_ms)
+{
+	uint8_t op = (uint8_t)((uint32_t)packed >> 24);
+	uint8_t arg = (uint8_t)(((uint32_t)packed >> 16) & 0xFFu);
+	uint16_t id = (uint16_t)((uint32_t)packed & 0xFFFFu);
+	mdc_pkt_t pkt = { .op = op, .arg = arg, .id = id };
+	fm_sig_mdc_tx_start(&sm->fmsig_mdc_tx, &pkt);
+	if (!sm->fmsig_mdc_tx.active)
+		return;
+	if (fmsig_auto_key(sm, false, now_ms))
+		fm_sig_log_add(FM_LOG_MDC_TX, op, arg, id, 0, now_ms);
+}
+
+static void fmsig_req_qcii(radio_sm_t *sm, uint32_t now_ms)
+{
+	fm_sig_qcii_req_t q;
+	if (!fm_sig_qcii_take_req(&q))
+		return;
+	fm_sig_qcii_tx_start(&sm->fmsig_qcii_tx, q.tone_a_dhz, q.tone_b_dhz,
+			     q.a_ms, q.gap_ms, q.b_ms, q.long_ms, q.fmt);
+	if (!sm->fmsig_qcii_tx.active)
+		return;
+	if (fmsig_auto_key(sm, true, now_ms))
+		fm_sig_log_add(FM_LOG_QCII_TX, q.fmt, 0, q.tone_a_dhz, q.tone_b_dhz, now_ms);
+}
+
+static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
+{
+	switch (sm->fmsig_phase) {
+	case FMSIG_PTT_BOT_WAIT:
+		if ((uint32_t)(now_ms - sm->fmsig_ms) < 35u)
+			return;
+		if (board.afsk != NULL && board.afsk->tx_pcm_start != NULL &&
+		    board.afsk->tx_pcm_start(fmsig_mdc_pcm_cb, &sm->fmsig_mdc_tx, fmsig_tx_level(sm))) {
+			sm->fmsig_phase = FMSIG_PTT_BOT_SEND;
+			sm->fmsig_ms = now_ms;
+		} else {
+			sm->fmsig_phase = FMSIG_OFF;
+		}
+		break;
+	case FMSIG_PTT_BOT_SEND:
+		if (board.afsk == NULL || !board.afsk->tx_busy() || (uint32_t)(now_ms - sm->fmsig_ms) > 1000u) {
+			fmsig_tx_cancel(sm);	// releases mic path cleanly so voice opens immediately
+		}
+		break;
+	case FMSIG_PTT_EOT_SEND:
+		if (board.afsk == NULL || !board.afsk->tx_busy() || (uint32_t)(now_ms - sm->fmsig_ms) > 1000u) {
+			fmsig_tx_cancel(sm);
+#if CONFIG_FM_TX_TONES
+			if (roger_start(sm, now_ms)) {
+				sm->view.roger = true;
+				changed(sm);
+				return;
+			}
+#endif
+			fm_unkey(sm, false, now_ms);
+		}
+		break;
+	case FMSIG_AUTO_KEYUP:
+		if ((uint32_t)(now_ms - sm->fmsig_ms) < 80u)
+			return;
+		if (board.afsk != NULL && board.afsk->tx_pcm_start != NULL &&
+		    board.afsk->tx_pcm_start(sm->fmsig_is_qcii ? fmsig_qcii_pcm_cb : fmsig_mdc_pcm_cb,
+					     sm->fmsig_is_qcii ? (void *)&sm->fmsig_qcii_tx : (void *)&sm->fmsig_mdc_tx,
+					     fmsig_tx_level(sm))) {
+			sm->fmsig_phase = FMSIG_AUTO_SEND;
+			sm->fmsig_ms = now_ms;
+		} else {
+			sm->fmsig_phase = FMSIG_OFF;
+			fm_unkey(sm, false, now_ms);
+		}
+		break;
+	case FMSIG_AUTO_SEND:
+		if (board.afsk == NULL || !board.afsk->tx_busy() || (uint32_t)(now_ms - sm->fmsig_ms) > 15000u) {
+			fmsig_tx_cancel(sm);
+			fm_unkey(sm, false, now_ms);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+static void fmsig_rx_poll(radio_sm_t *sm, uint32_t now_ms)
+{
+	// Send delayed MDC Auto-ACK once the channel returns to idle
+	if (sm->fmsig_ack_due_ms != 0u && sm->view.state == RS_IDLE && sm->fmsig_phase == FMSIG_OFF &&
+	    (int32_t)(now_ms - sm->fmsig_ack_due_ms) >= 0) {
+		sm->fmsig_ack_due_ms = 0u;
+		fm_sig_cfg_t *c = fm_sig_cfg();
+		int32_t packed = (int32_t)(((uint32_t)MDC_OP_ACK << 24) | (uint32_t)c->mdc_own_id);
+		fmsig_req_mdc(sm, packed, now_ms);
+		if (sm->fmsig_phase != FMSIG_OFF)
+			return;
+	}
+
+	bool want = board.afsk != NULL && board.afsk->rx_start != NULL && board.afsk->rx_read != NULL &&
+		    board.afsk->rx_stop != NULL && sm->view.ch.mode == RADIO_MODE_FM && !sm->hotspot &&
+		    !sm->view.bcast && !sm->view.am && !parked(&sm->view.ch) &&
+		    sm->view.state != RS_TX && sm->fmsig_phase == FMSIG_OFF &&
+		    (fmsig_mdc_rx_on() || fmsig_qcii_rx_on());
+#if CONFIG_APRS_AFSK
+	if (sm->aprs_phase != APRS_RF_OFF)
+		want = false;
+#endif
+#if CONFIG_APRS_RX
+	if (aprs_rx_listening())
+		want = false;
+#endif
+	if (!want) {
+		fmsig_rx_stop(sm);
+		return;
+	}
+	if (!sm->fmsig_rx_on) {
+		fm_sig_mdc_rx_reset(&sm->fmsig_mdc_rx);
+		if (!board.afsk->rx_start())
+			return;
+		sm->fmsig_rx_on = true;
+	}
+
+	int16_t buf[256];
+	uint16_t k;
+	fm_sig_cfg_t *c = fm_sig_cfg();
+	while ((k = board.afsk->rx_read(buf, 256u)) != 0u) {
+		if (fmsig_mdc_rx_on()) {
+			mdc_pkt_t pkt;
+			if (fm_sig_mdc_rx_block(&sm->fmsig_mdc_rx, buf, k, now_ms, &pkt)) {
+				fm_sig_rx_record(pkt.op, pkt.arg, pkt.id, now_ms);
+				if (pkt.op == MDC_OP_STUN && pkt.id == c->mdc_own_id)
+					c->mdc_stunned = (pkt.arg != MDC_ARG_REVIVE);
+				if (c->mdc_respond && pkt.id == c->mdc_own_id &&
+				    (pkt.op == MDC_OP_RADIO_CHK || pkt.op == MDC_OP_CALL_ALERT)) {
+					sm->fmsig_ack_due_ms = now_ms + 500u;
+				}
+				fm_sig_post_ui_ev(FM_SIG_UI_MDC_RX, pkt.op, pkt.arg, pkt.id, 0);
+			}
+		}
+		if (fmsig_qcii_rx_on()) {
+			uint8_t hit = fm_sig_qcii_rx_block(&sm->fmsig_qcii_rx, buf, k, now_ms);
+			if (hit == QCII_HIT_PAGE) {
+				fm_sig_post_ui_ev(FM_SIG_UI_QCII_PAGE, 0, 0, c->qcii_rx_a_dhz, c->qcii_rx_b_dhz);
+				outputs(sm);	// immediately unmute speaker if in Pager Mute
+			} else if (hit == QCII_HIT_GROUP) {
+				fm_sig_post_ui_ev(FM_SIG_UI_QCII_GROUP, 0, 0, c->qcii_rx_grp_dhz, 0);
+				outputs(sm);
+			}
+		}
+	}
+}
 
 #if CONFIG_P25
 // --- P25 conventional: radio_p25.c runs the engine and the voice; the transmitter is the air modes' (below) ---
@@ -7653,6 +7970,15 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		return;
 	}
 #endif
+	// V3.4: Re-keying during MDC EOT keeps TX open; re-keying during autonomous Dispatch TX aborts it cleanly
+	if (sm->fmsig_phase == FMSIG_PTT_EOT_SEND && sm->view.state == RS_TX) {
+		fmsig_tx_cancel(sm);
+		sm->ptt = true;
+		return;
+	}
+	if ((sm->fmsig_phase == FMSIG_AUTO_KEYUP || sm->fmsig_phase == FMSIG_AUTO_SEND) && sm->view.state == RS_TX) {
+		fm_tx_end(sm, false, now_ms);
+	}
 #if CONFIG_SUBTONE
 	if (sm->tail_ms != 0 && sm->view.state == RS_TX) {
 		tail_cancel(sm);	// pressed again during the tail: the transmission goes on
@@ -7781,12 +8107,14 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 	sm->view.tx_deny = TXDENY_NONE;
 	sm->view.tx_elapsed_ms = 0;
 	sm->tx_start_ms = now_ms;
+	fmsig_rx_stop(sm);
 	outputs(sm);
 	const channel_t *ch = &sm->view.ch;
 	if (!key_tx(sm, ch->tx_hz, (radio_bw_t)ch->bw, sm->view.power, &ch->tx_tone)) {
 		deny(sm, board_refusal(ch->tx_hz, sm->view.power));
 		return;
 	}
+	fmsig_ptt_bot_start(sm, now_ms);
 #if CONFIG_NET_USRP
 	// The board ends the injection itself at tx_off() / rx()
 	if (sm->host_audio && !tap->fm_tx_inject(audio_mux_fm_pull, AUDIO_TAP_VOICE)) {
@@ -7910,6 +8238,10 @@ static void ptt_release(radio_sm_t *sm, bool roger, uint32_t now_ms)
 		sm->view.tone_burst = false;
 	}
 	sm->burst_keyed = false;
+	if (!keyed && sm->view.state == RS_TX && sm->view.ch.mode == RADIO_MODE_FM && fmsig_ptt_eot_start(sm, now_ms)) {
+		changed(sm);
+		return;		// fmsig_tx_poll runs roger/unkey after EOT finishes
+	}
 	if (roger && !keyed && sm->view.state == RS_TX && sm->view.ch.mode == RADIO_MODE_FM && roger_start(sm, now_ms)) {
 		sm->view.roger = true;
 		changed(sm);
@@ -10417,6 +10749,8 @@ void radio_sm_request(radio_sm_t *sm, const radio_req_t *req, uint32_t now_ms)
 	case RREQ_AIR_BENCH:
 	case RREQ_AIR_TX: bench_request(sm, req, now_ms); break;
 #endif
+	case RREQ_FM_SIG_MDC:  fmsig_req_mdc(sm, req->arg, now_ms); break;
+	case RREQ_FM_SIG_QCII: fmsig_req_qcii(sm, now_ms); break;
 	default:
 		break;
 	}
@@ -10629,6 +10963,9 @@ static bool save_allowed(const radio_sm_t *sm, uint32_t now_ms)
 		return false;	// a sleeping receiver misses packets
 	}
 #endif
+	if (sm->fmsig_rx_on || sm->fmsig_phase != FMSIG_OFF) {
+		return false;	// a sleeping receiver misses MDC1200/QCII bursts
+	}
 #if CONFIG_SCAN
 	if (scan_on(&sm->scan)) {
 		return false;
@@ -10909,6 +11246,7 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 #if CONFIG_APRS
 	aprs_poll(sm, now_ms);	// before battery saving: beacons are due while the receiver sleeps too
 #endif
+	fmsig_rx_poll(sm, now_ms);
 	// The reference trim changed (RREQ_RETUNE): one tune once it has held still, so stepping it drops a reception once,
 	// not at every step. It waits for an APRS job; while transmitting or a hotspot, for the end of it
 	if (sm->retune_due && (int32_t)(now_ms - sm->retune_due_ms) >= 0) {
@@ -11077,6 +11415,12 @@ void radio_sm_poll(radio_sm_t *sm, uint32_t now_ms)
 			}
 		}
 #endif
+		if (sm->fmsig_phase != FMSIG_OFF) {
+			fmsig_tx_poll(sm, now_ms);
+			if (sm->view.state != RS_TX) {
+				return;
+			}
+		}
 #if CONFIG_SUBTONE
 		if (sm->tail_ms != 0) {
 			tail_poll(sm, now_ms);

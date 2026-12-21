@@ -5829,7 +5829,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.3\n");
+	sb_str(&b, "DM32-APX V3.4\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -9954,6 +9954,7 @@ static void sig_commit_edit(void)
 	else if (sig_edit_row == 13) c->qcii_rx_b_dhz   = parse_dhz_str(sig_edit_buf, c->qcii_rx_b_dhz);
 	else if (sig_edit_row == 14) c->qcii_rx_grp_dhz = parse_dhz_str(sig_edit_buf, c->qcii_rx_grp_dhz);
 	sig_edit_row = -1;
+	ui_svc_apx_kv_save_sig();
 	ui_toast("Saved");
 }
 
@@ -9984,20 +9985,45 @@ static void sig_set_select(uint16_t i, bool hold)
 	}
 	switch (i) {
 	case 0:  c->fm_sig_mode = (uint8_t)((c->fm_sig_mode + 1u) % 4u); break;
-	case 2:  c->mdc_ptt_id = (uint8_t)((c->mdc_ptt_id + 1u) % 4u); break;
-	case 3:  c->mdc_rx_decode = !c->mdc_rx_decode; break;
+	case 2:
+		c->mdc_ptt_id = (uint8_t)((c->mdc_ptt_id + 1u) % 4u);
+		if (c->mdc_ptt_id != MDC_PTT_OFF) {
+			if (c->fm_sig_mode == FM_SIG_MODE_OFF) c->fm_sig_mode = FM_SIG_MODE_MDC;
+			else if (c->fm_sig_mode == FM_SIG_MODE_QCII) c->fm_sig_mode = FM_SIG_MODE_BOTH;
+		}
+		break;
+	case 3:
+		c->mdc_rx_decode = !c->mdc_rx_decode;
+		if (c->mdc_rx_decode) {
+			if (c->fm_sig_mode == FM_SIG_MODE_OFF) c->fm_sig_mode = FM_SIG_MODE_MDC;
+			else if (c->fm_sig_mode == FM_SIG_MODE_QCII) c->fm_sig_mode = FM_SIG_MODE_BOTH;
+		}
+		break;
 	case 4:  c->mdc_dos_mute = !c->mdc_dos_mute; break;
-	case 5:  c->mdc_emg_mode = (uint8_t)((c->mdc_emg_mode + 1u) % 3u); break;
+	case 5:
+		c->mdc_emg_mode = (uint8_t)((c->mdc_emg_mode + 1u) % 3u);
+		if (c->mdc_emg_mode != MDC_EMG_OFF) {
+			if (c->fm_sig_mode == FM_SIG_MODE_OFF) c->fm_sig_mode = FM_SIG_MODE_MDC;
+			else if (c->fm_sig_mode == FM_SIG_MODE_QCII) c->fm_sig_mode = FM_SIG_MODE_BOTH;
+		}
+		break;
 	case 6:  c->mdc_respond = !c->mdc_respond; break;
 	case 7:
 		c->qcii_fmt = (uint8_t)((c->qcii_fmt + 1u) % 3u);
 		if (c->qcii_fmt == QCII_FMT_1_3) { c->qcii_a_ms = 1000u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 3000u; }
 		else if (c->qcii_fmt == QCII_FMT_FAST) { c->qcii_a_ms = 400u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 800u; }
 		break;
-	case 15: c->qcii_rx_mode = (uint8_t)((c->qcii_rx_mode + 1u) % 3u); break;
+	case 15:
+		c->qcii_rx_mode = (uint8_t)((c->qcii_rx_mode + 1u) % 3u);
+		if (c->qcii_rx_mode != QCII_RX_OFF) {
+			if (c->fm_sig_mode == FM_SIG_MODE_OFF) c->fm_sig_mode = FM_SIG_MODE_QCII;
+			else if (c->fm_sig_mode == FM_SIG_MODE_MDC) c->fm_sig_mode = FM_SIG_MODE_BOTH;
+		}
+		break;
 	case 16: c->qcii_reset = (uint8_t)((c->qcii_reset + 1u) % 3u); break;
 	default: break;
 	}
+	ui_svc_apx_kv_save_sig();
 	ui_dirty();
 }
 
@@ -10588,6 +10614,7 @@ static void qcii_save_draft(void)
 		*fm_sig_qcii_preset_mut(qcii_edit_idx) = qcii_draft;
 	}
 	qcii_dirty = false;
+	ui_svc_apx_kv_save_sig();
 }
 
 static void qcii_name_done(void)
@@ -10816,6 +10843,7 @@ static void disp_qcii_conf_select(uint16_t i, bool hold)
 	if (i == 1) {
 		if (kind == 1) {
 			fm_sig_qcii_preset_delete(qcii_edit_idx);
+			ui_svc_apx_kv_save_sig();
 			ui_toast("Preset deleted");
 		}
 		qcii_dirty = false;

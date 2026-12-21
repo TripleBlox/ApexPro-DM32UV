@@ -227,6 +227,56 @@ void ui_svc_apx_kv_load(void *ui_state_ptr)
 	}
 }
 
+static void kv_put_le16(uint8_t *p, uint16_t v)
+{
+	p[0] = (uint8_t)(v & 0xFFu);
+	p[1] = (uint8_t)(v >> 8);
+}
+
+void ui_svc_apx_kv_save_sig(void)
+{
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	uint8_t mdc[8] = { 0 };
+	kv_put_le16(&mdc[0], c->mdc_own_id);
+	mdc[2] = c->fm_sig_mode & 3u;
+	mdc[3] = c->mdc_ptt_id & 3u;
+	mdc[4] = (uint8_t)((c->mdc_rx_decode ? 0x01u : 0u) |
+			   (c->mdc_dos_mute  ? 0x02u : 0u) |
+			   (c->mdc_respond   ? 0x04u : 0u));
+	mdc[5] = c->mdc_emg_mode < 3u ? c->mdc_emg_mode : 0u;
+	codeplug_kv_set(CODEPLUG_KEY_APX_MDC, mdc, 8);
+
+	uint8_t qcii[18] = { 0 };
+	qcii[0] = c->qcii_fmt < 3u ? c->qcii_fmt : 0u;
+	qcii[1] = c->qcii_rx_mode < 3u ? c->qcii_rx_mode : 0u;
+	qcii[2] = c->qcii_reset < 3u ? c->qcii_reset : 0u;
+	kv_put_le16(&qcii[4],  c->qcii_a_ms);
+	kv_put_le16(&qcii[6],  c->qcii_gap_ms);
+	kv_put_le16(&qcii[8],  c->qcii_b_ms);
+	kv_put_le16(&qcii[10], c->qcii_long_ms);
+	kv_put_le16(&qcii[12], c->qcii_rx_a_dhz);
+	kv_put_le16(&qcii[14], c->qcii_rx_b_dhz);
+	kv_put_le16(&qcii[16], c->qcii_rx_grp_dhz);
+	codeplug_kv_set(CODEPLUG_KEY_APX_QCII, qcii, 18);
+
+	uint8_t pre[260];
+	memset(pre, 0, sizeof pre);
+	uint8_t n = fm_sig_qcii_preset_count();
+	const qcii_preset_t *ps = fm_sig_qcii_presets();
+	for (uint8_t i = 0; i < n && i < QCII_PRESETS_MAX; i++) {
+		uint8_t *r = &pre[i * 26u];
+		memcpy(r, ps[i].name, 11);
+		kv_put_le16(&r[12], ps[i].tone_a_dhz);
+		kv_put_le16(&r[14], ps[i].tone_b_dhz);
+		kv_put_le16(&r[16], ps[i].a_ms);
+		kv_put_le16(&r[18], ps[i].gap_ms);
+		kv_put_le16(&r[20], ps[i].b_ms);
+		kv_put_le16(&r[22], ps[i].long_ms);
+		r[24] = ps[i].fmt < 3u ? ps[i].fmt : 0u;
+	}
+	codeplug_kv_set(CODEPLUG_KEY_APX_QCII_PRESETS, pre, 260);
+}
+
 uint32_t ui_svc_feat_storage(void)
 {
 	return UI_FEAT_SAVE_CHANNEL | UI_FEAT_FACTORY_RESET;

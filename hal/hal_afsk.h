@@ -17,6 +17,7 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 // A board's receive rate, checked against the build's AFSK_RATE_MAX (Makefile; a board.mk may raise it), which sizes
 // the demodulator: a faster rate fails the build here, not the receiver's start on the radio
@@ -30,6 +31,8 @@
 #define HAL_AFSK_RX_RATE(hz) (hz)
 #endif
 
+typedef size_t (*hal_afsk_pcm_fn)(int16_t *out, size_t max_samples, int16_t amp, void *ctx);
+
 typedef struct {
 	// Transmit (NULL tx_start, tx_busy and tx_stop when the board can only receive)
 	// Start sending nbits symbols of tones at baud, mark_hz for a 1 and space_hz for a 0. level 0-100 sets the
@@ -37,6 +40,8 @@ typedef struct {
 	// is false. False when it can't (the transmitter not keyed in FM, already sending)
 	bool (*tx_start)(const uint8_t *tones, uint16_t nbits, uint16_t baud, uint16_t mark_hz, uint16_t space_hz,
 			 uint8_t level);
+	// Optional arbitrary 8 kHz PCM FM modulator TX (used for MDC1200 & Quick Call II signaling); shares tx_busy/tx_stop
+	bool (*tx_pcm_start)(hal_afsk_pcm_fn gen, void *ctx, uint8_t level);
 	// Still sending
 	bool (*tx_busy)(void);
 	// Stop (early or after the end) and give the transmitter its microphone back; the core unkeys after this

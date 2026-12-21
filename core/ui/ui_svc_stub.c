@@ -103,6 +103,7 @@ WEAK void ui_svc_poll(void)
 #if CONFIG_APRS_RX
 	ui_svc_aprs_msg_poll();
 #endif
+	ui_svc_fm_sig_poll();
 }
 WEAK void ui_svc_keys_poll(void) { }
 // Without key assignment no home key sends ACT_HOME_KEY_n: every action is the key map's
@@ -320,7 +321,15 @@ __attribute__((weak)) bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t
 	return tx.active;
 }
 
+__attribute__((weak)) void ui_svc_fm_sig_poll(void)
+{
+}
+
 __attribute__((weak)) void ui_svc_apx_kv_load(void *ui_state_ptr)
 {
 	(void)ui_state_ptr;
+}
+
+__attribute__((weak)) void ui_svc_apx_kv_save_sig(void)
+{
 }

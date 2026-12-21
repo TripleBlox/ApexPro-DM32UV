@@ -3521,10 +3521,11 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		color_t bfg = s->mdc_banner_kind == 3 ? ui_col.pill_dark_fg : ui_col.pill_fg;
 		const char *hdr = s->mdc_banner_kind == 1 ? "SelCall" :
 				  s->mdc_banner_kind == 2 ? "Call Alert" : "MDC Emergency";
-		static const char hx[] = "0123456789ABCDEF";
-		char idbuf[12] = { 'I', 'D', ' ',
-			hx[(s->mdc_banner_id >> 12) & 0xFu], hx[(s->mdc_banner_id >> 8) & 0xFu],
-			hx[(s->mdc_banner_id >> 4) & 0xFu], hx[s->mdc_banner_id & 0xFu], 0 };
+		char idbuf[16];
+		sbuf_t ib;
+		sb_init(&ib, idbuf, sizeof idbuf);
+		sb_str(&ib, "ID ");
+		sb_u32(&ib, s->mdc_banner_id, 4);
 		gfx_fill(0, by, w, bh, bbg);
 		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, hdr)) / 2, by + 4, hdr, bfg, bbg);
 		gfx_text_bg(L->small, (w - gfx_text_width(L->small, idbuf)) / 2, by + 6 + L->medium->h, idbuf, bfg, bbg);

@@ -1,9 +1,10 @@
 /*
  * Clean-room FM Signaling Engine: MDC1200 (1200-baud MSK) & Quick Call II (Two-Tone)
  *
- * Implements public over-the-air MDC1200 packet framing (40-bit sync + rate-1/2
- * convolutional FEC + 16x7 interleaver + CRC-16) and Quick Call II two-tone /
- * long-tone paging (Goertzel RX detector + phase-continuous sine TX generator).
+ * Implements public over-the-air MDC1200 packet framing (XOR-precoded 1200/1800 Hz MSK,
+ * 40-bit sync 0x07092A446F, rate-1/2 convolutional FEC, 16x7 interleaver, CRC-16/0x8408)
+ * and Quick Call II two-tone / long-tone paging (interpolated Goertzel RX detector +
+ * phase-continuous sine TX generator).
  */
 #pragma once
 
@@ -44,7 +45,7 @@ enum {
 typedef struct {
 	uint8_t  op;
 	uint8_t  arg;
-	uint16_t id;
+	uint16_t id;		// 0001..9999 decimal in UI (encoded on-air as Motorola BCD 0x0001..0x9999)
 } mdc_pkt_t;
 
 // ======================= Quick Call II (Two-Tone) =======================
@@ -92,7 +93,7 @@ typedef struct {
 	uint16_t gap_ms;	// Gap between Tone A and Tone B in ms (default 0)
 	uint16_t b_ms;		// Tone B length in ms (default 3000)
 	uint16_t long_ms;	// Long Tone length in ms (default 4000)
-	uint8_t  fmt;		// QCII_FMT_*
+	uint8_t  fmt;		// QCII_PFMT_*
 } qcii_preset_t;
 
 // ======================= Combined Configuration =======================
@@ -106,12 +107,12 @@ enum {
 
 typedef struct {
 	// Radio-wide MDC1200 settings
-	uint16_t mdc_own_id;		// 0x0001..0xFFFE (default 0x1001)
+	uint16_t mdc_own_id;		// 1..9999 (default 1001; sent on-air as Motorola BCD 0x1001)
 	uint8_t  mdc_ptt_id;		// MDC_PTT_*
 	bool     mdc_rx_decode;		// decode incoming MDC1200
 	bool     mdc_dos_mute;		// mute data burst on RX (Data Operated Squelch)
 	uint8_t  mdc_emg_mode;		// MDC_EMG_*
-	bool     mdc_respond;		// auto-ACK Radio Check / ring on Call Alert
+	bool     mdc_respond;		// auto-ACK Radio Check / Call Alert
 	bool     mdc_stunned;		// true if remotely inhibited by Stun command
 
 	// Radio-wide Quick Call II settings
@@ -126,7 +127,7 @@ typedef struct {
 	uint8_t  qcii_rx_mode;		// QCII_RX_*
 	uint8_t  qcii_reset;		// QCII_RST_*
 
-	// Per-radio default FM signaling mode (also selectable per channel)
+	// Per-radio default FM signaling mode
 	uint8_t  fm_sig_mode;		// FM_SIG_MODE_*
 } fm_sig_cfg_t;
 
@@ -145,10 +146,39 @@ typedef struct {
 	uint8_t  kind;		// FM_LOG_*
 	uint8_t  op;		// MDC opcode (or QCII_FMT_* for QCII)
 	uint8_t  arg;		// MDC arg (status, BOT/EOT, stun/revive)
-	uint16_t id;		// MDC 4-hex ID (or Tone A dHz for QCII)
+	uint16_t id;		// MDC decimal ID (or Tone A dHz for QCII)
 	uint16_t extra;		// Tone B dHz for QCII
 	uint32_t ms;		// timestamp
 } fm_sig_log_t;
+
+// ======================= Radio -> UI Event Mailbox =======================
+
+enum {
+	FM_SIG_UI_NONE       = 0,
+	FM_SIG_UI_MDC_RX     = 1,
+	FM_SIG_UI_QCII_PAGE  = 2,
+	FM_SIG_UI_QCII_GROUP = 3,
+};
+
+typedef struct {
+	uint32_t serial;
+	uint8_t  kind;		// FM_SIG_UI_*
+	uint8_t  op;		// MDC opcode
+	uint8_t  arg;		// MDC arg
+	uint16_t id;		// MDC ID or QCII Tone A dHz
+	uint16_t extra;		// QCII Tone B dHz
+} fm_sig_ui_ev_t;
+
+// Pending autonomous QCII TX request (UI task -> Radio task)
+typedef struct {
+	uint16_t tone_a_dhz;
+	uint16_t tone_b_dhz;
+	uint16_t a_ms;
+	uint16_t gap_ms;
+	uint16_t b_ms;
+	uint16_t long_ms;
+	uint8_t  fmt;
+} fm_sig_qcii_req_t;
 
 // ======================= Public API =======================
 
@@ -161,10 +191,20 @@ qcii_preset_t *fm_sig_qcii_preset_mut(uint8_t idx);
 bool fm_sig_qcii_preset_add(const qcii_preset_t *p);
 bool fm_sig_qcii_preset_delete(uint8_t idx);
 
+// Decimal <-> Motorola BCD 4-digit ID helpers (1001 <-> 0x1001)
+uint16_t fm_sig_mdc_dec_to_bcd(uint16_t dec);
+uint16_t fm_sig_mdc_bcd_to_dec(uint16_t bcd);
+
 // Live MDC RX state (for MDC1200 Console display)
 const fm_sig_rx_state_t *fm_sig_rx_state(void);
 void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms);
 void fm_sig_rx_clear(void);
+
+// Radio -> UI event mailbox
+void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra);
+void fm_sig_get_ui_ev(fm_sig_ui_ev_t *out);
+void fm_sig_qcii_arm_req(const fm_sig_qcii_req_t *req);
+bool fm_sig_qcii_take_req(fm_sig_qcii_req_t *out);
 
 // Log access
 uint8_t fm_sig_log_count(void);
@@ -172,7 +212,7 @@ const fm_sig_log_t *fm_sig_log_get(uint8_t idx);
 void fm_sig_log_clear(void);
 void fm_sig_log_add(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra, uint32_t now_ms);
 
-// MDC1200 packet encode/decode (112-bit FEC + 40-bit sync = 152 bits, plus 32-bit bit-sync = 184 bits)
+// MDC1200 packet encode/decode (40-bit preamble + 40-bit sync + 112-bit FEC = 192 XOR-precoded MSK symbols)
 uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len);
 size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits);
 bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out);
@@ -184,11 +224,34 @@ typedef struct {
 	uint16_t bit_idx;
 	uint32_t sample_in_bit;
 	uint32_t phase_acc;		// Q32 phase accumulator
+	int16_t  amp;			// peak amplitude (default 16383; HR_C7000 FM TX passes ~250..450)
 	bool     active;
 } fm_sig_mdc_tx_t;
 
 void fm_sig_mdc_tx_start(fm_sig_mdc_tx_t *tx, const mdc_pkt_t *pkt);
 size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_samples);
+
+// 8 kHz PCM MSK RX demodulator for MDC1200 (3-phase sliding 1200/1800 Hz quadrature correlator)
+typedef struct {
+	uint64_t sync_sr;		// 40-bit shift register of tone decisions
+	uint8_t  state;			// 0=hunt sync, 1=collect 112 bits
+	uint8_t  bit_idx;		// 0..111 collected payload bits
+	uint8_t  prev_bit;		// running differential XOR state
+	uint8_t  bits[112];		// differentially decoded payload bits
+	uint32_t frac;			// fractional sample accumulator (step 3, threshold 20 => 6.667 samples/bit)
+} fm_sig_mdc_rx_phase_t;
+
+typedef struct {
+	int16_t  win[7];		// 7-sample sliding window (~1 bit @ 8 kHz)
+	uint8_t  win_pos;
+	uint8_t  win_fill;
+	fm_sig_mdc_rx_phase_t ph[3];	// 3 phases spaced by ~2.22 samples (1/3 bit)
+	uint32_t last_rx_ms;		// duplicate suppression window
+	uint32_t last_sig;		// (op << 24) | (arg << 16) | id
+} fm_sig_mdc_rx_t;
+
+void fm_sig_mdc_rx_reset(fm_sig_mdc_rx_t *rx);
+bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms, mdc_pkt_t *pkt_out);
 
 // 8 kHz PCM sine TX generator for Quick Call II
 typedef struct {
@@ -199,6 +262,7 @@ typedef struct {
 	uint32_t samples_b;
 	uint32_t pos;
 	uint32_t phase_acc;
+	int16_t  amp;			// peak amplitude (default 16383; HR_C7000 FM TX passes ~250..450)
 	bool     active;
 } fm_sig_qcii_tx_t;
 
@@ -206,16 +270,30 @@ void fm_sig_qcii_tx_start(fm_sig_qcii_tx_t *tx, uint16_t tone_a_dhz, uint16_t to
 			  uint16_t a_ms, uint16_t gap_ms, uint16_t b_ms, uint16_t long_ms, uint8_t fmt);
 size_t fm_sig_qcii_tx_samples(fm_sig_qcii_tx_t *tx, int16_t *pcm_out, size_t max_samples);
 
-// 8 kHz PCM Goertzel RX detector for Quick Call II
+// 8 kHz PCM Goertzel RX detector for Quick Call II (256-sample = 32 ms frames)
+#define QCII_RX_FRAME_N 256u
+
+enum {
+	QCII_HIT_NONE  = 0,
+	QCII_HIT_PAGE  = 1,	// Two-Tone A -> B matched
+	QCII_HIT_GROUP = 2,	// Long-Tone Group matched
+};
+
 typedef struct {
-	uint8_t  state;		// 0=idle, 1=toneA, 2=toneB, 3=matched
-	uint16_t hit_frames;
+	int16_t  frame[QCII_RX_FRAME_N];
+	uint16_t fill;
+	uint8_t  state;			// 0=idle, 1=toneA locked
+	uint16_t hit_a;
+	uint16_t hit_b;
+	uint16_t hit_g;
+	uint16_t gap_frames;		// silent/gap frames tolerated between Tone A and Tone B
 	uint32_t unmute_until_ms;
+	uint32_t cooldown_until_ms;
 	bool     unmuted;
 } fm_sig_qcii_rx_t;
 
 void fm_sig_qcii_rx_reset(fm_sig_qcii_rx_t *rx);
-bool fm_sig_qcii_rx_block(fm_sig_qcii_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms);
+uint8_t fm_sig_qcii_rx_block(fm_sig_qcii_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms);
 
 // Human-readable MDC opcode label
 const char *fm_sig_mdc_op_name(uint8_t op, uint8_t arg);

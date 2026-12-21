@@ -8,6 +8,9 @@ static fm_sig_cfg_t g_cfg;
 static fm_sig_log_t g_log[FM_SIG_LOG_MAX];
 static uint8_t g_log_n;
 static fm_sig_rx_state_t g_rx_state;
+static volatile fm_sig_ui_ev_t g_ui_ev;
+static volatile bool g_qcii_req_armed;
+static fm_sig_qcii_req_t g_qcii_req;
 static uint8_t g_preset_count = 2u;
 
 static qcii_preset_t g_presets[QCII_PRESETS_MAX] = {
@@ -68,6 +71,28 @@ bool fm_sig_qcii_preset_delete(uint8_t idx)
 	return true;
 }
 
+uint16_t fm_sig_mdc_dec_to_bcd(uint16_t dec)
+{
+	if (dec > 9999u)
+		return dec;
+	uint16_t d3 = (uint16_t)((dec / 1000u) % 10u);
+	uint16_t d2 = (uint16_t)((dec / 100u) % 10u);
+	uint16_t d1 = (uint16_t)((dec / 10u) % 10u);
+	uint16_t d0 = (uint16_t)(dec % 10u);
+	return (uint16_t)((d3 << 12) | (d2 << 8) | (d1 << 4) | d0);
+}
+
+uint16_t fm_sig_mdc_bcd_to_dec(uint16_t bcd)
+{
+	uint16_t n3 = (bcd >> 12) & 0xFu;
+	uint16_t n2 = (bcd >> 8) & 0xFu;
+	uint16_t n1 = (bcd >> 4) & 0xFu;
+	uint16_t n0 = bcd & 0xFu;
+	if (n3 <= 9u && n2 <= 9u && n1 <= 9u && n0 <= 9u)
+		return (uint16_t)(n3 * 1000u + n2 * 100u + n1 * 10u + n0);
+	return bcd;
+}
+
 const fm_sig_rx_state_t *fm_sig_rx_state(void) { return &g_rx_state; }
 
 void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms)
@@ -83,6 +108,50 @@ void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms)
 void fm_sig_rx_clear(void)
 {
 	memset(&g_rx_state, 0, sizeof g_rx_state);
+}
+
+void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra)
+{
+	g_ui_ev.kind  = kind;
+	g_ui_ev.op    = op;
+	g_ui_ev.arg   = arg;
+	g_ui_ev.id    = id;
+	g_ui_ev.extra = extra;
+	__sync_synchronize();
+	g_ui_ev.serial = g_ui_ev.serial + 1u;
+}
+
+void fm_sig_get_ui_ev(fm_sig_ui_ev_t *out)
+{
+	if (out == NULL)
+		return;
+	uint32_t s = g_ui_ev.serial;
+	__sync_synchronize();
+	out->kind   = g_ui_ev.kind;
+	out->op     = g_ui_ev.op;
+	out->arg    = g_ui_ev.arg;
+	out->id     = g_ui_ev.id;
+	out->extra  = g_ui_ev.extra;
+	out->serial = s;
+}
+
+void fm_sig_qcii_arm_req(const fm_sig_qcii_req_t *req)
+{
+	if (req == NULL)
+		return;
+	g_qcii_req = *req;
+	__sync_synchronize();
+	g_qcii_req_armed = true;
+}
+
+bool fm_sig_qcii_take_req(fm_sig_qcii_req_t *out)
+{
+	if (!g_qcii_req_armed)
+		return false;
+	if (out != NULL)
+		*out = g_qcii_req;
+	g_qcii_req_armed = false;
+	return true;
 }
 
 uint8_t fm_sig_log_count(void) { return g_log_n; }
@@ -110,7 +179,7 @@ void fm_sig_log_add(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t
 	g_log[0].ms    = now_ms;
 }
 
-// ======================= MDC1200 CRC-16 (CCITT-reversed, poly 0x8408) =======================
+// ======================= MDC1200 CRC-16 (CCITT-reversed, poly 0x8408, XorOut 0xFFFF) =======================
 
 uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len)
 {
@@ -124,24 +193,26 @@ uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len)
 				crc >>= 1;
 		}
 	}
-	return crc;
+	return (uint16_t)(crc ^ 0xFFFFu);
 }
 
-// ======================= MDC1200 FEC + 16x7 Interleaver =======================
-// Public MDC1200 frame:
-//   32-bit bit-sync (alternating 1010...) + 40-bit sync word (0x07 0x09 0x2A 0x44 0x6F)
+// ======================= MDC1200 FEC + 16x7 Interleaver + XOR Precoding =======================
+// Standard public MDC1200 frame:
+//   40-bit alternating preamble (0,1,0,1... -> continuous 1800 Hz after XOR precoding)
+//   + 40-bit sync word (0x07 0x09 0x2A 0x44 0x6F MSB-first -> 0x048DBF6658 after XOR precoding)
 //   + 112-bit FEC payload (56 raw bits: [op, arg, id_hi, id_lo, crc_lo, crc_hi, 0x00])
-//   Rate-1/2 convolutional code (G1 = 0xE3, G2 = 0x91), interleaved 16 cols x 7 rows.
+//   Rate-1/2 systematic + parity FEC, interleaved 16 cols x 7 rows, XOR-precoded into 192 MSK symbols.
 
 size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits)
 {
-	if (max_bits < 184u)
+	if (max_bits < 192u)
 		return 0;
+	uint16_t wire_id = fm_sig_mdc_dec_to_bcd(pkt->id);
 	uint8_t raw[7];
 	raw[0] = pkt->op;
 	raw[1] = pkt->arg;
-	raw[2] = (uint8_t)(pkt->id >> 8);
-	raw[3] = (uint8_t)(pkt->id & 0xFFu);
+	raw[2] = (uint8_t)(wire_id >> 8);
+	raw[3] = (uint8_t)(wire_id & 0xFFu);
 	uint16_t crc = fm_sig_mdc_crc16(raw, 4u);
 	raw[4] = (uint8_t)(crc & 0xFFu);
 	raw[5] = (uint8_t)(crc >> 8);
@@ -158,21 +229,46 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 		coded[56 + i] = p;
 	}
 
+	uint8_t data_bits[192];
 	size_t out = 0;
-	// 32-bit alternating preamble
-	for (int i = 0; i < 32; i++)
-		bits_out[out++] = (uint8_t)(i & 1);
-	// 40-bit MDC1200 sync word (LSB first per byte)
+	// 40-bit alternating preamble ending in 0 so first sync bit XORs with 0
+	for (int i = 0; i < 40; i++)
+		data_bits[out++] = (uint8_t)((i + 1) & 1);
+	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
-		bits_out[out++] = (sync[i / 8] >> (i & 7)) & 1u;
+		data_bits[out++] = (sync[i / 8] >> (7 - (i & 7))) & 1u;
 	// 16x7 interleaver (112 bits)
 	for (int col = 0; col < 16; col++) {
 		for (int row = 0; row < 7; row++) {
-			bits_out[out++] = coded[row * 16 + col];
+			data_bits[out++] = coded[row * 16 + col];
 		}
 	}
+
+	// Differential XOR precoding: symbol 1 = bit changed (1800 Hz), symbol 0 = bit unchanged (1200 Hz)
+	uint8_t prev = 0;
+	for (size_t i = 0; i < out; i++) {
+		bits_out[i] = (uint8_t)(data_bits[i] ^ prev);
+		prev = data_bits[i];
+	}
 	return out;
+}
+
+static bool mdc_check_raw(const uint8_t coded[112], mdc_pkt_t *pkt_out)
+{
+	uint8_t raw[7] = { 0 };
+	for (int i = 0; i < 56; i++) {
+		if (coded[i])
+			raw[i / 8] |= (uint8_t)(1u << (i & 7));
+	}
+	uint16_t rx_crc = (uint16_t)raw[4] | ((uint16_t)raw[5] << 8);
+	if (rx_crc != fm_sig_mdc_crc16(raw, 4u))
+		return false;
+	pkt_out->op  = raw[0];
+	pkt_out->arg = raw[1];
+	uint16_t wire_id = (uint16_t)((uint16_t)raw[2] << 8) | raw[3];
+	pkt_out->id = fm_sig_mdc_bcd_to_dec(wire_id);
+	return true;
 }
 
 bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
@@ -184,21 +280,30 @@ bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
 			coded[row * 16 + col] = bits_112[idx++] & 1u;
 		}
 	}
-	uint8_t raw[7] = { 0 };
-	for (int i = 0; i < 56; i++) {
-		if (coded[i])
-			raw[i / 8] |= (uint8_t)(1u << (i & 7));
+	if (mdc_check_raw(coded, pkt_out))
+		return true;
+
+	// Single-bit FEC-assisted error correction on the 48 data+CRC bits
+	for (int flip = 0; flip < 48; flip++) {
+		coded[flip] ^= 1u;
+		if (mdc_check_raw(coded, pkt_out)) {
+			// Verify parity consistency to prevent false CRC collision
+			uint8_t sr = 0;
+			int bad_p = 0;
+			for (int i = 0; i < 56; i++) {
+				sr = (uint8_t)(((sr << 1) | coded[i]) & 0xFFu);
+				if ((uint8_t)__builtin_parity(sr & 0xE3u) != coded[56 + i])
+					bad_p++;
+			}
+			if (bad_p <= 4)
+				return true;
+		}
+		coded[flip] ^= 1u;
 	}
-	uint16_t rx_crc = (uint16_t)raw[4] | ((uint16_t)raw[5] << 8);
-	if (rx_crc != fm_sig_mdc_crc16(raw, 4u))
-		return false;
-	pkt_out->op  = raw[0];
-	pkt_out->arg = raw[1];
-	pkt_out->id  = (uint16_t)((uint16_t)raw[2] << 8) | raw[3];
-	return true;
+	return false;
 }
 
-// ======================= 64-entry Quarter-Wave Sine LUT =======================
+// ======================= Interpolated 64-entry Quarter-Wave Sine LUT (15-bit) =======================
 
 static int16_t sin_q32(uint32_t phase)
 {
@@ -213,11 +318,19 @@ static int16_t sin_q32(uint32_t phase)
 		32137, 32285, 32412, 32521, 32609, 32678, 32728, 32757,
 		32767
 	};
-	uint32_t idx = phase >> 24;	// 0..255
-	uint32_t q   = idx >> 6;	// quadrant 0..3
-	uint32_t p   = idx & 63u;
-	int16_t v = (q & 1u) ? qsin[64u - p] : qsin[p];
-	return (q & 2u) ? (int16_t)-v : v;
+	uint32_t q    = phase >> 30;			// quadrant 0..3
+	uint32_t pos  = (phase & 0x3FFFFFFFu);		// 0 .. 2^30 - 1 within quadrant
+	if (q & 1u)
+		pos = 0x40000000u - pos;		// mirror descending quadrant
+	uint32_t p    = pos >> 24;			// 0..64
+	int32_t v;
+	if (p >= 64u) {
+		v = qsin[64];
+	} else {
+		uint32_t frac = (pos >> 16) & 0xFFu;	// 8-bit linear interpolation
+		v = qsin[p] + (((int32_t)(qsin[p + 1u] - qsin[p]) * (int32_t)frac) >> 8);
+	}
+	return (q & 2u) ? (int16_t)-v : (int16_t)v;
 }
 
 // ======================= MDC1200 1200-baud MSK PCM TX (8 kHz) =======================
@@ -226,20 +339,22 @@ void fm_sig_mdc_tx_start(fm_sig_mdc_tx_t *tx, const mdc_pkt_t *pkt)
 {
 	memset(tx, 0, sizeof *tx);
 	tx->bit_count = (uint16_t)fm_sig_mdc_encode_bits(pkt, tx->bits, sizeof tx->bits);
-	tx->active = tx->bit_count > 0;
+	tx->amp       = 16383;
+	tx->active    = tx->bit_count > 0;
 }
 
 size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_samples)
 {
 	if (!tx->active)
 		return 0;
+	int32_t amp = tx->amp > 0 ? tx->amp : 16383;
 	// 1200 Hz -> step = (1200 / 8000) * 2^32 = 644245094
-	// 1800 Hz -> step = (1800 / 8000) * 2^32 = 966367641
-	// Samples per bit = 8000 / 1200 = 6.6667 (tracked via fixed-point 3x accumulator: 20/3)
+	// 1800 Hz -> step = (1800 / 8000) * 2^32 = 966367642
+	// Samples per bit = 8000 / 1200 = 20 / 3
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
-		uint32_t step = tx->bits[tx->bit_idx] ? 966367641u : 644245094u;
-		pcm_out[n++] = (int16_t)(sin_q32(tx->phase_acc) >> 1);	// -6 dBFS modulation headroom
+		uint32_t step = tx->bits[tx->bit_idx] ? 966367642u : 644245094u;
+		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
 		tx->phase_acc += step;
 		tx->sample_in_bit += 3u;
 		if (tx->sample_in_bit >= 20u) {
@@ -250,6 +365,125 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	if (tx->bit_idx >= tx->bit_count)
 		tx->active = false;
 	return n;
+}
+
+// ======================= MDC1200 1200-baud MSK PCM RX Demodulator (8 kHz) =======================
+
+// 7-sample quadrature matched filters at 8000 Hz (Q10: scale = 1024):
+// 1200 Hz: cos/sin(2*pi*1200*k/8000), k = 0..6
+// 1800 Hz: cos/sin(2*pi*1800*k/8000), k = 0..6
+static const int16_t k_c12[7] = {  1024,   602,  -316,  -974,  -828,     0,   828 };
+static const int16_t k_s12[7] = {     0,   828,   974,   316,  -602, -1024,  -602 };
+static const int16_t k_c18[7] = {  1024,   160,  -974,  -465,   828,   724,  -602 };
+static const int16_t k_s18[7] = {     0,  1011,   316,  -912,  -602,   724,   828 };
+
+// XOR-precoded 40-bit sync word for 0x07092A446F (preceded by 0): 0x048DBF6658
+#define MDC_SYNC_XOR  0x048DBF6658ULL
+#define MDC_SYNC_MASK 0xFFFFFFFFFFULL
+
+void fm_sig_mdc_rx_reset(fm_sig_mdc_rx_t *rx)
+{
+	memset(rx, 0, sizeof *rx);
+	// Stagger the 3 bit-timing phases evenly across the 20-unit (6.67 sample) bit period
+	rx->ph[0].frac = 0u;
+	rx->ph[1].frac = 7u;
+	rx->ph[2].frac = 13u;
+}
+
+static uint8_t popcount40(uint64_t x)
+{
+	return (uint8_t)__builtin_popcountll(x & MDC_SYNC_MASK);
+}
+
+bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms, mdc_pkt_t *pkt_out)
+{
+	if (rx == NULL || pcm == NULL || n == 0)
+		return false;
+	if (rx->ph[1].frac == 0u && rx->ph[2].frac == 0u) {
+		rx->ph[1].frac = 7u;
+		rx->ph[2].frac = 13u;
+	}
+
+	bool found = false;
+	for (size_t i = 0; i < n; i++) {
+		rx->win[rx->win_pos] = pcm[i];
+		rx->win_pos = (uint8_t)((rx->win_pos + 1u) % 7u);
+		if (rx->win_fill < 7u) {
+			rx->win_fill++;
+			continue;
+		}
+
+		// Check if any of the 3 timing phases triggers on this sample
+		bool need_corr = false;
+		for (int p = 0; p < 3; p++) {
+			rx->ph[p].frac += 3u;
+			if (rx->ph[p].frac >= 20u)
+				need_corr = true;
+		}
+		if (!need_corr)
+			continue;
+
+		// Compute 1200 Hz vs 1800 Hz quadrature energy on the 7-sample window
+		int32_t i12 = 0, q12 = 0, i18 = 0, q18 = 0;
+		uint8_t idx = rx->win_pos;	// oldest sample in window
+		for (int k = 0; k < 7; k++) {
+			int32_t s = rx->win[idx] >> 3;
+			i12 += s * k_c12[k];
+			q12 += s * k_s12[k];
+			i18 += s * k_c18[k];
+			q18 += s * k_s18[k];
+			idx = (uint8_t)(idx + 1u);
+			if (idx >= 7u) idx = 0u;
+		}
+		i12 >>= 10; q12 >>= 10; i18 >>= 10; q18 >>= 10;
+		int64_t e12 = (int64_t)i12 * i12 + (int64_t)q12 * q12;
+		int64_t e18 = (int64_t)i18 * i18 + (int64_t)q18 * q18;
+		uint8_t sym = (e18 > e12) ? 1u : 0u;
+
+		for (int p = 0; p < 3; p++) {
+			fm_sig_mdc_rx_phase_t *ph = &rx->ph[p];
+			if (ph->frac < 20u)
+				continue;
+			ph->frac -= 20u;
+
+			if (ph->state == 0u) {
+				ph->sync_sr = ((ph->sync_sr << 1) | sym) & MDC_SYNC_MASK;
+				// Check both direct and bit-0-flipped sync (in case bit before sync was 1 instead of 0)
+				uint8_t d0 = popcount40(ph->sync_sr ^ MDC_SYNC_XOR);
+				uint8_t d1 = popcount40(ph->sync_sr ^ (MDC_SYNC_XOR ^ (1ULL << 39)));
+				if (d0 <= 3u || d1 <= 3u) {
+					ph->state    = 1u;
+					ph->bit_idx  = 0u;
+					ph->prev_bit = 1u;	// last bit of 0x6F (0110 1111) is 1
+				}
+			} else {
+				uint8_t bit = (uint8_t)(ph->prev_bit ^ sym);
+				ph->prev_bit = bit;
+				ph->bits[ph->bit_idx++] = bit;
+				if (ph->bit_idx >= 112u) {
+					ph->state = 0u;
+					ph->sync_sr = 0u;
+					mdc_pkt_t pkt;
+					if (fm_sig_mdc_decode_bits(ph->bits, &pkt)) {
+						uint32_t sig = ((uint32_t)pkt.op << 24) | ((uint32_t)pkt.arg << 16) | pkt.id;
+						if (sig != rx->last_sig || (uint32_t)(now_ms - rx->last_rx_ms) >= 250u) {
+							rx->last_sig   = sig;
+							rx->last_rx_ms = now_ms;
+							if (pkt_out != NULL)
+								*pkt_out = pkt;
+							found = true;
+							// Reset other phases so adjacent phases don't double-fire
+							for (int q = 0; q < 3; q++) {
+								rx->ph[q].state = 0u;
+								rx->ph[q].sync_sr = 0u;
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return found;
 }
 
 // ======================= Quick Call II Sine PCM TX (8 kHz) =======================
@@ -281,12 +515,12 @@ void fm_sig_qcii_tx_start(fm_sig_qcii_tx_t *tx, uint16_t tone_a_dhz, uint16_t to
 		tx->samples_gap = (uint32_t)gap_ms * 8u;
 		tx->samples_b   = tone_b_dhz != 0 ? (bms * 8u) : 0u;
 	}
+	tx->amp    = 16383;
 	tx->active = tx->tone_a_dhz > 0;
 }
 
 static uint32_t dhz_to_q32_step(uint16_t dhz)
 {
-	// step = (dhz / 80000.0) * 2^32 = (dhz * 53687.0912)
 	return (uint32_t)(((uint64_t)dhz << 32) / 80000u);
 }
 
@@ -294,6 +528,7 @@ size_t fm_sig_qcii_tx_samples(fm_sig_qcii_tx_t *tx, int16_t *pcm_out, size_t max
 {
 	if (!tx->active)
 		return 0;
+	int32_t amp = tx->amp > 0 ? tx->amp : 16383;
 	uint32_t end_gap = tx->samples_a + tx->samples_gap;
 	uint32_t total   = end_gap + tx->samples_b;
 	uint32_t step_a  = dhz_to_q32_step(tx->tone_a_dhz);
@@ -301,12 +536,12 @@ size_t fm_sig_qcii_tx_samples(fm_sig_qcii_tx_t *tx, int16_t *pcm_out, size_t max
 	size_t n = 0;
 	while (n < max_samples && tx->pos < total) {
 		if (tx->pos < tx->samples_a) {
-			pcm_out[n++] = (int16_t)(sin_q32(tx->phase_acc) >> 1);
+			pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
 			tx->phase_acc += step_a;
 		} else if (tx->pos < end_gap) {
 			pcm_out[n++] = 0;
 		} else {
-			pcm_out[n++] = (int16_t)(sin_q32(tx->phase_acc) >> 1);
+			pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
 			tx->phase_acc += step_b;
 		}
 		tx->pos++;
@@ -327,10 +562,9 @@ static int64_t goertzel_power(const int16_t *pcm, size_t n, uint16_t dhz)
 {
 	if (dhz == 0 || n == 0)
 		return 0;
-	// 2 * cos(2*pi*f/fs) in Q14
+	// 2 * cos(2*pi*f/fs) in Q14 (sin_q32 returns Q15 cos -> same numerical value as 2*cos in Q14!)
 	uint32_t step = dhz_to_q32_step(dhz);
-	int32_t c = sin_q32(step + 0x40000000u);	// cos in Q15 (-32768..32767)
-	int32_t coeff = c;				// 2*cos in Q14
+	int32_t coeff = sin_q32(step + 0x40000000u);
 	int32_t s1 = 0, s2 = 0;
 	for (size_t i = 0; i < n; i++) {
 		int32_t s0 = (int32_t)(pcm[i] >> 4) + (int32_t)(((int64_t)coeff * s1) >> 14) - s2;
@@ -340,70 +574,122 @@ static int64_t goertzel_power(const int16_t *pcm, size_t n, uint16_t dhz)
 	return (int64_t)s1 * s1 + (int64_t)s2 * s2 - (((int64_t)coeff * s1 * s2) >> 14);
 }
 
-bool fm_sig_qcii_rx_block(fm_sig_qcii_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms)
+static uint8_t qcii_eval_frame(fm_sig_qcii_rx_t *rx, const int16_t *pcm, uint32_t now_ms)
 {
-	if (g_cfg.qcii_rx_mode == QCII_RX_OFF || n == 0)
-		return false;
 	// Auto-reset timer for Pager Mute
 	if (rx->unmuted && rx->unmute_until_ms != 0 && (int32_t)(now_ms - rx->unmute_until_ms) >= 0) {
 		rx->unmuted = false;
 		rx->unmute_until_ms = 0;
 		rx->state = 0;
-		rx->hit_frames = 0;
+		rx->hit_a = rx->hit_b = rx->hit_g = rx->gap_frames = 0;
 	}
+	if (rx->cooldown_until_ms != 0 && (int32_t)(now_ms - rx->cooldown_until_ms) < 0)
+		return QCII_HIT_NONE;
+
 	int64_t e_tot = 0;
-	for (size_t i = 0; i < n; i++) {
+	for (size_t i = 0; i < QCII_RX_FRAME_N; i++) {
 		int32_t v = pcm[i] >> 4;
 		e_tot += (int64_t)v * v;
 	}
-	if (e_tot < 20000)
-		return false;
+	if (e_tot < 2000) {
+		// Silence / gap between Tone A and Tone B
+		rx->hit_g = 0;
+		if (rx->state == 1u) {
+			if (++rx->gap_frames > 18u) {	// up to ~576 ms gap tolerated
+				rx->state = 0;
+				rx->hit_a = rx->hit_b = rx->gap_frames = 0;
+			}
+		} else {
+			rx->hit_a = 0;
+		}
+		return QCII_HIT_NONE;
+	}
 
-	int64_t pa = goertzel_power(pcm, n, g_cfg.qcii_rx_a_dhz);
-	int64_t pb = goertzel_power(pcm, n, g_cfg.qcii_rx_b_dhz);
-	int64_t pg = goertzel_power(pcm, n, g_cfg.qcii_rx_grp_dhz);
-	int64_t thresh = (e_tot * (int64_t)n) >> 3;
+	int64_t pa = goertzel_power(pcm, QCII_RX_FRAME_N, g_cfg.qcii_rx_a_dhz);
+	int64_t pb = goertzel_power(pcm, QCII_RX_FRAME_N, g_cfg.qcii_rx_b_dhz);
+	int64_t pg = goertzel_power(pcm, QCII_RX_FRAME_N, g_cfg.qcii_rx_grp_dhz);
+	// Pure sine produces P ~= (N/2) * e_tot; require >= 25% of theoretical pure tone (N/8)
+	int64_t thresh = (e_tot * (int64_t)QCII_RX_FRAME_N) >> 3;
 
-	bool hit_a = pa > thresh && pa > pb;
-	bool hit_b = pb > thresh && pb > pa;
-	bool hit_g = g_cfg.qcii_rx_grp_dhz != 0 && pg > thresh;
+	bool hit_a = g_cfg.qcii_rx_a_dhz != 0 && pa > thresh && pa >= pb && pa >= pg;
+	bool hit_b = g_cfg.qcii_rx_b_dhz != 0 && pb > thresh && pb > pa && pb >= pg;
+	bool hit_g = g_cfg.qcii_rx_grp_dhz != 0 && pg > thresh && pg > pa && pg > pb;
 
 	if (hit_g) {
-		rx->hit_frames++;
-		if (rx->hit_frames >= 20u) {
-			rx->state = 3;
+		rx->hit_g++;
+		rx->hit_a = rx->hit_b = 0;
+		rx->state = 0;
+		// 45 frames * 32 ms = ~1.44 s sustained long tone
+		if (rx->hit_g >= 45u) {
+			rx->hit_g = 0;
 			rx->unmuted = true;
-			rx->hit_frames = 0;
+			rx->cooldown_until_ms = now_ms + 3000u;
 			if (g_cfg.qcii_reset == QCII_RST_15S) rx->unmute_until_ms = now_ms + 15000u;
 			else if (g_cfg.qcii_reset == QCII_RST_30S) rx->unmute_until_ms = now_ms + 30000u;
 			fm_sig_log_add(FM_LOG_QCII_RX, QCII_FMT_LONG, 0, g_cfg.qcii_rx_grp_dhz, 0, now_ms);
-			return true;
+			return QCII_HIT_GROUP;
 		}
-		return false;
+		return QCII_HIT_NONE;
 	}
-	if (rx->state == 0 && hit_a) {
-		rx->hit_frames++;
-		if (rx->hit_frames >= 4u) {
-			rx->state = 1;
-			rx->hit_frames = 0;
+	rx->hit_g = 0;
+
+	if (rx->state == 0u) {
+		if (hit_a) {
+			if (++rx->hit_a >= 6u) {	// ~192 ms Tone A confirmed (works for 400 ms & 1000 ms)
+				rx->state = 1u;
+				rx->hit_b = 0;
+				rx->gap_frames = 0;
+			}
+		} else {
+			rx->hit_a = 0;
 		}
-	} else if (rx->state == 1 && hit_b) {
-		rx->hit_frames++;
-		if (rx->hit_frames >= 6u) {
-			rx->state = 3;
-			rx->unmuted = true;
-			rx->hit_frames = 0;
-			if (g_cfg.qcii_reset == QCII_RST_15S) rx->unmute_until_ms = now_ms + 15000u;
-			else if (g_cfg.qcii_reset == QCII_RST_30S) rx->unmute_until_ms = now_ms + 30000u;
-			fm_sig_log_add(FM_LOG_QCII_RX, QCII_FMT_1_3, 0, g_cfg.qcii_rx_a_dhz, g_cfg.qcii_rx_b_dhz, now_ms);
-			return true;
+	} else if (rx->state == 1u) {
+		if (hit_b) {
+			rx->gap_frames = 0;
+			if (++rx->hit_b >= 10u) {	// ~320 ms Tone B confirmed (works for 800 ms & 3000 ms)
+				rx->state = 0u;
+				rx->hit_a = rx->hit_b = rx->gap_frames = 0;
+				rx->unmuted = true;
+				rx->cooldown_until_ms = now_ms + 3000u;
+				if (g_cfg.qcii_reset == QCII_RST_15S) rx->unmute_until_ms = now_ms + 15000u;
+				else if (g_cfg.qcii_reset == QCII_RST_30S) rx->unmute_until_ms = now_ms + 30000u;
+				fm_sig_log_add(FM_LOG_QCII_RX, QCII_FMT_1_3, 0, g_cfg.qcii_rx_a_dhz, g_cfg.qcii_rx_b_dhz, now_ms);
+				return QCII_HIT_PAGE;
+			}
+		} else if (hit_a) {
+			// Still inside Tone A
+			rx->hit_b = 0;
+			rx->gap_frames = 0;
+		} else {
+			if (++rx->gap_frames > 18u) {
+				rx->state = 0u;
+				rx->hit_a = rx->hit_b = rx->gap_frames = 0;
+			}
 		}
-	} else if (!hit_a && !hit_b) {
-		rx->hit_frames = 0;
-		if (rx->state == 1)
-			rx->state = 0;
 	}
-	return false;
+	return QCII_HIT_NONE;
+}
+
+uint8_t fm_sig_qcii_rx_block(fm_sig_qcii_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms)
+{
+	if (g_cfg.qcii_rx_mode == QCII_RX_OFF || rx == NULL || pcm == NULL || n == 0)
+		return QCII_HIT_NONE;
+	uint8_t hit = QCII_HIT_NONE;
+	size_t off = 0;
+	while (off < n) {
+		size_t need = QCII_RX_FRAME_N - rx->fill;
+		size_t take = (n - off < need) ? (n - off) : need;
+		memcpy(&rx->frame[rx->fill], &pcm[off], take * sizeof(int16_t));
+		rx->fill = (uint16_t)(rx->fill + take);
+		off += take;
+		if (rx->fill >= QCII_RX_FRAME_N) {
+			rx->fill = 0;
+			uint8_t r = qcii_eval_frame(rx, rx->frame, now_ms);
+			if (r != QCII_HIT_NONE)
+				hit = r;
+		}
+	}
+	return hit;
 }
 
 const char *fm_sig_mdc_op_name(uint8_t op, uint8_t arg)
