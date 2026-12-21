@@ -164,6 +164,12 @@ typedef struct {
 	bool rx_leveling;	// V2.20 Settings > Talk and listen > RX Leveling: DMR RX speaker AGC
 	uint8_t max_vol_att;	// V2.21 Settings > Talk and listen > Max volume: 0=Level 8 .. 7=Level 1, 8=Indoor, 9=Earpiece
 	bool keep_amp_warm;	// V2.21 Settings > Talk and listen > Keep amp warm: eliminates K1 speaker mic pop
+	bool ind_fm_banner;	// V3.2 Settings > Display > RX/TX indicators > FM Banner ("Talking"/"Receiving" on FM)
+	bool ind_icon_bar;	// V3.2 Settings > Display > RX/TX indicators > Icon bar (red TX / green RX top bar)
+	bool ind_titles;	// V3.2 Settings > Display > RX/TX indicators > Titles (red TX / green RX channel name)
+	uint8_t mdc_banner_kind; // V3.2 MDC1200 banner: 0=none, 1=SelCall(green), 2=Call Alert(warn), 3=Emergency(red)
+	uint16_t mdc_banner_id;	// V3.2 MDC1200 banner 4-hex ID
+	uint32_t mdc_banner_until; // V3.2 MDC1200 banner expiry ms (0 = until dismissed)
 	uint8_t view_prog_mode;	// V2.10d APX View/Program icon: 0=off, 1=solid (View), 2=blinking 500ms (Program)
 	bool idiot_proof;	// V2.1a Idiot-proof Mode active (always false on power-on)
 	bool idiot_confirm;	// V2.1a Gray confirmation popup waiting for OK

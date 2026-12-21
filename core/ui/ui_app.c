@@ -18,6 +18,7 @@
 #include "board.h"
 #include "ui_app.h"
 #include "ui_nav.h"
+#include "radio/fm_sig.h"
 #include "ui_svc.h"
 #include "ui_svc_aprs.h"
 #include "ui_screens.h"		// ui_layout_init: a line of Chinese needs a taller font
@@ -1251,11 +1252,8 @@ static void home_softkey_run(uint8_t idx, bool hold)
 	case 2:	// Pwr (cycle through power levels)
 		radio_req_power(1);
 		break;
-	case 3:	// FPP: short press = Quick Settings, long press = Channel Settings
-		if (hold && ui_view()->channel_number > 0)
-			ui_push(SCR_CHANNEL, ui_view()->channel_number);
-		else
-			ui_push(SCR_QUICK, 0);
+	case 3:	// FPP: open current channel's full settings page directly
+		ui_push(SCR_CHANNEL, ui_view()->channel_number);
 		break;
 	case 4: { // Emg (activate / cancel emergency)
 		bool on = ui_svc_emergency_active();
@@ -1398,6 +1396,8 @@ bool ui_home_key(const input_event_t *ev)
 			gps_lost_dismissed = true;
 		} else if (ui_st.banner.kind == UI_BANNER_CALL_ALERT || ui_st.banner.kind == UI_BANNER_PRIVATE) {
 			ui_st.banner.kind = UI_BANNER_NONE;
+		} else if (ui_st.mdc_banner_kind != 0) {
+			ui_st.mdc_banner_kind = 0;
 		} else
 			ui_push(SCR_HUB, 0);
 		return true;
@@ -1413,6 +1413,8 @@ bool ui_home_key(const input_event_t *ev)
 			if (ui_st.banner.kind == UI_BANNER_GPS_LOST)
 				gps_lost_repop_ms = now ? now : 1;
 			ui_st.banner.kind = UI_BANNER_NONE;
+		} else if (ui_st.mdc_banner_kind != 0) {
+			ui_st.mdc_banner_kind = 0;
 		} else if (ui_st.scanning) {
 			ui_svc_scan(false);
 			ui_st.scanning = false;
@@ -1440,7 +1442,8 @@ bool ui_home_key(const input_event_t *ev)
 		dirty = true;
 		return true;
 	case ACT_QUICK:
-		// V2.1c: short press * does nothing on Home (long press * still locks/unlocks keypad)
+		// V3.2: short press * opens Quick Settings on Home (long press * still locks/unlocks keypad)
+		ui_push(SCR_QUICK, 0);
 		return true;
 	case ACT_CONTEXT:
 		if (ui_st.entry)
@@ -2276,6 +2279,8 @@ void ui_app_init(void)
 		ui_st.rx_profile = (uint8_t)((f0 >> 4) & 0x03u);
 		ui_st.rx_leveling = (f0 & 0x40u) != 0;
 		ui_svc_apx_audio_load(&ui_st.max_vol_att, &ui_st.keep_amp_warm);
+		ui_svc_apx_ind_load(&ui_st.ind_fm_banner, &ui_st.ind_icon_bar, &ui_st.ind_titles);
+	fm_sig_init();
 		if (tz >= -12 && tz <= 14)
 			ui_st.dt_tz_offset = tz;
 		ui_st.ip_lock_chan = (ipf & 0x01u) != 0;

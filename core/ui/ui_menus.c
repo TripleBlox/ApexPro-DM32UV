@@ -7,6 +7,7 @@
 #include <string.h>
 #include "board.h"
 #include "ui_nav.h"
+#include "radio/fm_sig.h"
 #include "ui_svc.h"
 #include "ui_svc_aprs.h"
 #include "ui_screens.h"
@@ -2173,6 +2174,7 @@ static uint8_t text_max;
 static char text_name_buf[CODEPLUG_NAME_LEN + 1];
 static char *text_buf;
 static uint8_t text_len;
+static uint8_t text_cur;		// cursor byte offset inside text_buf (0..text_len)
 static int8_t text_key = -1;		// the key that typed the last character, -1 = none to cycle
 static uint8_t text_idx;
 static uint32_t text_ms;
@@ -2253,6 +2255,7 @@ static void text_enter(void)
 		strncpy(text_buf, text_target, text_max);
 	text_buf[text_max] = 0;
 	text_len = (uint8_t)strlen(text_buf);
+	text_cur = text_len;
 	text_key = -1;
 	text_mode = TEXT_UPPER;
 }
@@ -2286,8 +2289,22 @@ static void text_append(char c)
 		ui_toast(TR(TEXT_TOAST_FULL, "That's the most it can hold"));
 		return;
 	}
-	text_buf[text_len++] = c;
-	text_buf[text_len] = 0;
+	if (text_cur > text_len)
+		text_cur = text_len;
+	memmove(&text_buf[text_cur + 1], &text_buf[text_cur], (size_t)(text_len - text_cur) + 1u);
+	text_buf[text_cur++] = c;
+	text_len++;
+}
+
+static void text_delete_at_cursor(void)
+{
+	if (text_cur == 0 || text_len == 0)
+		return;
+	uint8_t prev = text_edit_backspace(text_buf, text_cur);
+	uint8_t del = (uint8_t)(text_cur - prev);
+	memmove(&text_buf[prev], &text_buf[text_cur], (size_t)(text_len - text_cur) + 1u);
+	text_len = (uint8_t)(text_len - del);
+	text_cur = prev;
 }
 
 static void text_draw(void)
@@ -2331,36 +2348,43 @@ static void text_draw(void)
 	gfx_text(L->small, gfx_width() - gfx_text_width(L->small, linebuf) - 1, bottom, linebuf, ui_col.dim);
 	uint8_t roomy = (bottom - y) / L->small->h;	// number of lines of text we can show
 	uint16_t max_chars = roomy * text_linewidth;
-	uint16_t start_char;
-	if (max_chars >= text_len) {
-		start_char = 0;
-	} else {
-		// Ensure there is room for the "_" at the end of the message being entered
-		start_char = 1 + text_len - max_chars;
-	}
+	if (text_cur > text_len)
+		text_cur = text_len;
+	// Render text_buf with a visible '|' cursor at text_cur, scrolled so the cursor stays in view
+	uint16_t total = (uint16_t)text_len + 1u;
+	uint16_t start_pos = 0;
+	if (total > max_chars && text_cur + 1u > max_chars)
+		start_pos = (uint16_t)(text_cur + 1u - max_chars);
 
 	const font_t *small = L->small;
-	do {
+	uint16_t pos = start_pos;
+	while (pos < total && y + small->h <= bottom) {
 		line_len = 0;
 		sb_init(&b, linebuf, sizeof linebuf);
-		while (start_char < text_len && line_len < text_linewidth) {
-			sb_chr(&b, text_buf[start_char++]);
+		while (pos < total && line_len < text_linewidth) {
+			char ch;
+			if (pos < text_cur)
+				ch = text_buf[pos];
+			else if (pos == text_cur)
+				ch = '|';
+			else
+				ch = text_buf[pos - 1u];
+			sb_chr(&b, ch);
+			pos++;
 			line_len++;
-		}
-		// Make sure the "_" is displayed, even if it wraps to the next line.
-		if (line_len < text_linewidth && start_char >= text_len) {
-			sb_chr(&b, '_');
-			start_char++;
 		}
 		gfx_text(small, 0, y, linebuf, ui_col.fg);
 		y += L->small->h;
-	} while (start_char < text_len + 1);
+	}
 
 	// TRN only marks the text for the catalog: tr() translates it where it is shown (list_draw did this before)
-	if (text_prefix != TEXT_MESSAGE)
+	if (gfx_width() >= 200 && gfx_height() > gfx_width()) {
+		ui_draw_hint(text_prefix != TEXT_MESSAGE ? "P1/P2 move  Back del  OK save" : "P1/P2 move  Back del  OK send", false);
+	} else if (text_prefix != TEXT_MESSAGE) {
 		ui_draw_hint(tr(TRN(TEXT_HINT_KEEP, TEXT_ALT_OPEN "Back delete  # ABC/123/abc  OK keep" TEXT_ALT_NEXT "Back del  # mode  OK" TEXT_ALT_CLOSE)), false);
-	else
+	} else {
 		ui_draw_hint(tr(TRN(TEXT_HINT_SEND, TEXT_ALT_OPEN "Back delete  # ABC/123/abc  OK send" TEXT_ALT_NEXT "Back del  # mode  OK" TEXT_ALT_CLOSE)), false);
+	}
 }
 
 static bool text_key_fn(const input_event_t *ev)
@@ -2377,9 +2401,9 @@ static bool text_key_fn(const input_event_t *ev)
 		if (text_mode == TEXT_DIGITS || ev->gesture == GESTURE_LONG) {
 			text_append((char)('0' + k));	// 123, or a held digit: the digit itself
 			text_key = -1;
-		} else if (k == text_key && text_len > 0 && now - text_ms < TEXT_MULTI_MS) {
+		} else if (k == text_key && text_cur > 0 && now - text_ms < TEXT_MULTI_MS) {
 			text_idx = (uint8_t)((text_idx + 1u) % text_cycle_len(set));
-			text_buf[text_len - 1] = text_char(set, text_idx);
+			text_buf[text_cur - 1] = text_char(set, text_idx);
 			text_key = k;
 		} else {
 			text_idx = 0;
@@ -2390,20 +2414,37 @@ static bool text_key_fn(const input_event_t *ev)
 		ui_dirty();
 		return true;
 	}
+	// P1 / Left and P2 / Right move the cursor left and right between characters
+	if ((ev->action == ACT_NAV_LEFT || ev->action == ACT_USER_1) &&
+	    (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT || ev->gesture == GESTURE_LONG)) {
+		if (text_cur > 0)
+			text_cur = text_edit_backspace(text_buf, text_cur);
+		text_key = -1;
+		ui_dirty();
+		return true;
+	}
+	if ((ev->action == ACT_NAV_RIGHT || ev->action == ACT_USER_4) &&
+	    (ev->gesture == GESTURE_PRESS || ev->gesture == GESTURE_REPEAT || ev->gesture == GESTURE_LONG)) {
+		if (text_cur < text_len) {
+			text_cur++;
+			while (text_cur < text_len && ((uint8_t)text_buf[text_cur] & 0xC0u) == 0x80u)
+				text_cur++;
+		}
+		text_key = -1;
+		ui_dirty();
+		return true;
+	}
 	int dir = ev->action == ACT_NAV_UP ? 1 : ev->action == ACT_NAV_DOWN ? -1 :
 		ev->action == ACT_ENC_STEP ? (ev->value > 0 ? 1 : -1) : 0;
 	if (dir != 0 && ev->gesture != GESTURE_UP) {
-		// Step the last character through the printable ones (the way in without a keypad); down past the space
-		// deletes it
-		if (text_len == 0) {
+		// Step the character before the cursor through the printable ones; down past space deletes it
+		if (text_cur == 0) {
 			text_append('A');
-		} else if (dir < 0 && text_buf[text_len - 1] == ' ') {
-			text_buf[--text_len] = 0;
-		} else if ((uint8_t)text_buf[text_len - 1] < 0x80) {
-			// a single-byte character: step it through the printable range
-			text_buf[text_len - 1] = (char)(' ' + (text_buf[text_len - 1] - ' ' + dir + 95) % 95);
+		} else if (dir < 0 && text_buf[text_cur - 1] == ' ') {
+			text_delete_at_cursor();
+		} else if ((uint8_t)text_buf[text_cur - 1] < 0x80) {
+			text_buf[text_cur - 1] = (char)(' ' + (text_buf[text_cur - 1] - ' ' + dir + 95) % 95);
 		}
-		// a multi-byte last character (a Chinese name) is left whole: Up/Down does nothing to it
 		text_key = -1;
 		ui_dirty();
 		return true;
@@ -2424,21 +2465,16 @@ static bool text_key_fn(const input_event_t *ev)
 		ui_dirty();
 		return true;
 	}
-	if (((ev->action == ACT_BACK || ev->action == ACT_NAV_LEFT) && ev->gesture == GESTURE_PRESS) ||
-			(ev->action == ACT_QUICK && press)) {	// a slow * deletes too (it doesn't lock here)
-		if (text_len > 0) {
-			// Drop the last character whole: three bytes for a Chinese name, one otherwise (a Latin-1
-			// or font glyph byte is one character too). text_edit_backspace() decides the length.
-			text_len = text_edit_backspace(text_buf, text_len);
-			text_buf[text_len] = 0;
-		}
+	if ((ev->action == ACT_BACK && ev->gesture == GESTURE_PRESS) ||
+			(ev->action == ACT_QUICK && press)) {	// BACK or slow * deletes the character before the cursor
+		text_delete_at_cursor();
 		text_key = -1;
 		ui_dirty();
 		return true;
 	}
 	if (ev->action == ACT_SELECT && press) {
 		if (!(board.caps & CAP_KEYPAD) && ev->gesture == GESTURE_PRESS) {
-			text_append(text_len > 0 ? text_buf[text_len - 1] : 'A');	// the next character, started as this one
+			text_append(text_cur > 0 ? text_buf[text_cur - 1] : 'A');	// the next character, started as this one
 		} else {
 			if (text_target != text_buf)
 				strcpy(text_target, text_buf);
@@ -3846,10 +3882,18 @@ static void chinfo_select(uint16_t i, bool hold)
 		return;
 	}
 	uint8_t r0 = ced_rows[i];
-	// V2.13a: In Large text mode, open drill-down picker sub-page for Channel Settings toggles/choices
+	// V3.2: In Large text mode, open dedicated sub-page for ALL Channel Settings choices & parameters
 	if (ui_st.menu_large &&
-	    (r0 == CE_RX_ONLY || r0 == CE_BW || r0 == CE_BCL || r0 == CE_VOX || r0 == CE_BURST ||
-	     r0 == CE_DMO || r0 == CE_BEEP || r0 == CE_SCAN || r0 == CE_ECO || r0 == CE_TS)) {
+	    (r0 == CE_MODE || r0 == CE_POWER || r0 == CE_RX_ONLY || r0 == CE_BW || r0 == CE_BCL ||
+	     r0 == CE_VOX || r0 == CE_BURST || r0 == CE_DMO || r0 == CE_BEEP || r0 == CE_SCAN ||
+	     r0 == CE_ECO || r0 == CE_TS || r0 == CE_CC || r0 == CE_TOT || r0 == CE_ALIAS1 || r0 == CE_ALIAS2 ||
+	     r0 == CE_YSF_VOICE || r0 == CE_RATE ||
+	     r0 == CE_RX || r0 == CE_TX || r0 == CE_ID || r0 == CE_RX_TONE || r0 == CE_TX_TONE ||
+	     r0 == CE_CODE || r0 == CE_RX_DGID)) {
+		if ((r0 == CE_RX_TONE || r0 == CE_TX_TONE) && !CONFIG_SUBTONE) {
+			ui_toast(TR(WHY_TONES_NOT_IN_BUILD, "Tones: not in this build"));
+			return;
+		}
 		pick_ce = r0;
 		ui_push(SCR_SET_PICK, 1);
 		return;
@@ -5785,7 +5829,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.1\n");
+	sb_str(&b, "DM32-APX V3.2\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -6641,7 +6685,7 @@ void ui_crash_tick(uint32_t now_ms)
 
 // Every tool keeps its number on every radio and build, so a key path (OK 6 7: Diagnostics; tests/hil/test_ui.py and the
 // user guide) is the same everywhere. A build without diagnostics skips 7, and one without satellite skips 9.
-enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_ROOMS, T_COUNT };
+enum { T_SCAN, T_POSITION, T_HOTSPOT, T_USB_NET, T_SFR, T_ROAM, T_DIAG, T_APRS, T_SATELLITE, T_ZONE_OFFER, T_ROOMS, T_DISPATCH, T_COUNT };
 
 // A tool this build doesn't have is left out of the list
 static bool tool_shown(uint16_t i)
@@ -6698,11 +6742,11 @@ static void tools_item(uint16_t row, ui_item_t *it)
 					 TRN(TOOLS_ROW_USB_NETWORK, "USB network"), TRN(TOOLS_ROW_SFR, "Single-freq repeater"),
 					 TRN(TITLE_ROAMING, "Roaming"), TRN(TITLE_DIAGNOSTICS, "Diagnostics"), TRX(WORD_APRS, "APRS"),
 					 TRN(SATELLITE_2, "Satellite"), TRN(TOOLS_ROW_SHARES_RECEIVED, "Zones/Chs Received"),
-					 TRN(WX_TITLE, "Rooms") };
+					 TRN(WX_TITLE, "Rooms"), TR_NONE };
 	uint16_t i = tools_row(row);
 	if (i >= T_COUNT)
 		return;
-	str_copy(it->label, sizeof it->label, tr(names[i]));
+	str_copy(it->label, sizeof it->label, i == T_DISPATCH ? "Dispatch" : tr(names[i]));
 	uint16_t num = (uint16_t)(i + 1u);	// the tool's own number, not its row (see the enum)
 #if CONFIG_YSF
 	// Rooms takes the 0 while no zone offer waits for it (the offer is the rarer and the shorter-lived)
@@ -6807,6 +6851,7 @@ static void tools_select(uint16_t row, bool hold)
 #if CONFIG_YSF
 	case T_ROOMS: ui_rooms_open(); break;
 #endif
+	case T_DISPATCH: ui_push(SCR_DISPATCH, 0); break;
 	default: break;
 	}
 }
@@ -6823,7 +6868,7 @@ static const ui_scr_def_t tools_screen = {
 
 typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
 enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_DATETIME, SA_CRASH, SA_LANGUAGE, SA_MENU_LAYOUT,
-	SA_BATT_ICON, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
+	SA_BATT_ICON, SA_RXTX_IND, SA_FM_SIG, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
 	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE };	// signaling tone steps, by sig_event_t
 
 typedef struct {
@@ -7139,6 +7184,7 @@ static const set_item_t s_display[] = {
 	TOGGLE(TRN(SET_LABEL_LARGE_TEXT, "Large text"), "accessibility", UI_SET_LARGE_TEXT),
 	ACTION(TR_NONE, "menu layout quick access large text", SA_MENU_LAYOUT),
 	ACTION(TR_NONE, "battery icon percent fuel gauge", SA_BATT_ICON),
+	ACTION(TR_NONE, "rx tx indicators fm banner icon bar titles", SA_RXTX_IND),
 	TOGGLE(TRN(SET_LABEL_HINT_ROW, "Hint row"), "help", UI_SET_HINTS),
 #if CONFIG_DMR
 	TOGGLE(TRN(SET_LABEL_TG_NAME_FIRST, "Talkgroup name first"), "talk line label TG number Home",
@@ -7170,6 +7216,7 @@ static const set_item_t s_talk[] = {
 	ACTION(TR_NONE, "rx leveling agc automatic receive volume", SA_RX_LEVELING),
 	ACTION(TR_NONE, "max volume level indoor earpiece limit speaker", SA_MAX_VOLUME),
 	ACTION(TR_NONE, "keep amp warm speaker mic pop click", SA_AMP_WARM),
+	ACTION(TR_NONE, "mdc1200 qcii two tone signaling dispatch", SA_FM_SIG),
 	TOGGLE(TRN(SET_LABEL_MONITOR_BY_DEFAULT, "Monitor by default"), "digital monitor promiscuous hear all",
 		UI_SET_HEAR_ALL_DEFAULT),
 	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), NULL, UI_SET_ALIAS_SHOW),
@@ -7916,6 +7963,8 @@ static void group_item(uint16_t i, ui_item_t *it)
 	if (s->type == ST_ACTION) {
 		if (s->id == SA_MENU_LAYOUT) custom_lbl = "Menu";
 		else if (s->id == SA_BATT_ICON) custom_lbl = "Battery Icon";
+		else if (s->id == SA_RXTX_IND) custom_lbl = "RX/TX indicators";
+		else if (s->id == SA_FM_SIG) custom_lbl = "MDC1200 & QCII";
 		else if (s->id == SA_RX_PROFILE) custom_lbl = "RX Profile";
 		else if (s->id == SA_RX_LEVELING) custom_lbl = "RX Leveling";
 		else if (s->id == SA_MAX_VOLUME) custom_lbl = "Max volume";
@@ -8061,6 +8110,12 @@ static void group_select(uint16_t i, bool hold)
 			ui_st.batt_icon_only = !ui_st.batt_icon_only;
 			apx_save_prefs();
 			ui_toast(ui_st.batt_icon_only ? "Battery: Icon" : "Battery: Percent");
+			break;
+		case SA_RXTX_IND:
+			ui_push(SCR_RXTX_IND, 0);
+			break;
+		case SA_FM_SIG:
+			ui_push(SCR_SIG_SET, 0);
 			break;
 		case SA_RX_PROFILE: {
 			static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
@@ -8218,10 +8273,16 @@ static const ui_scr_def_t group_screen = {
 	.title = group_title,
 };
 
-// V2.9c: Large text drill-down option picker & keypad parameter entry screen
+// V2.9c / V3.2: Large text drill-down option picker & keypad parameter entry screen
 static char pick_buf[16];
 static uint8_t pick_cur;
 static bool pick_editing;
+static uint8_t pick_ind;	// arg==4 (RX/TX indicators) or arg==5 (Idiot-proof settings)
+#if CONFIG_CHANNEL_EDIT
+static uint8_t pick_modes[CED_STEPS];
+static uint8_t pick_mode_n;
+static const uint16_t pick_tots[] = { 0, 30, 60, 90, 120, 180, 240, 300 };
+#endif
 
 static bool set_pick_is_ct(void)
 {
@@ -8233,17 +8294,42 @@ static bool set_pick_is_ce(void)
 	return ui_frame()->arg == 1 && pick_ce != CE_NONE;
 }
 
+static bool set_pick_is_ce_entry(void)
+{
+	if (!set_pick_is_ce()) return false;
+	return pick_ce == CE_RX || pick_ce == CE_TX || pick_ce == CE_ID ||
+	       pick_ce == CE_RX_TONE || pick_ce == CE_TX_TONE ||
+	       pick_ce == CE_CODE || pick_ce == CE_RX_DGID;
+}
+
 static bool set_pick_is_entry(void)
 {
-	return !set_pick_is_ce() && !set_pick_is_ct() && pick_set && (pick_set->type == ST_NUMBER ||
-			    (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN));
+	return !set_pick_is_ce() && !set_pick_is_ct() && ui_frame()->arg == 0 && pick_set &&
+	       (pick_set->type == ST_NUMBER || (pick_set->type == ST_ACTION && pick_set->id == SA_IDIOT_PIN));
 }
+
+static bool dt_editing;
+static bool dt_typed;
+static int16_t dt_edit_val;
+static void dt_live_hms(uint8_t *hh, uint8_t *mm, uint8_t *ss);
+static void dt_commit_hms(uint8_t hh, uint8_t mm, uint8_t ss);
 
 static uint16_t set_pick_count(void)
 {
 	if (ui_frame()->arg == 2) return 2;
 	if (ui_frame()->arg == 3) return 3;
-	if (set_pick_is_ce()) return pick_ce == CE_BCL ? 3 : 2;
+	if (ui_frame()->arg == 4 || ui_frame()->arg == 5) return 2;
+	if (ui_frame()->arg == 6) return pick_ind < 2u ? 2 : 1;
+	if (set_pick_is_ce()) {
+#if CONFIG_CHANNEL_EDIT
+		if (set_pick_is_ce_entry()) return 1;
+		if (pick_ce == CE_MODE) return pick_mode_n;
+		if (pick_ce == CE_POWER) return (uint16_t)(board.power_count + 1);
+		if (pick_ce == CE_CC) return 16;
+		if (pick_ce == CE_TOT) return (uint16_t)(sizeof pick_tots / sizeof pick_tots[0]);
+#endif
+		return pick_ce == CE_BCL ? 3 : 2;
+	}
 	if (!pick_set) return 0;
 	if (set_pick_is_entry()) return 1;
 	if (pick_set->type == ST_TOGGLE) return 2;
@@ -8264,8 +8350,99 @@ static void set_pick_enter(void)
 		ui_frame()->focus = ct.timeslot % 3u;
 		return;
 	}
+	if (ui_frame()->arg == 4) {
+		bool on = pick_ind == 0 ? ui_st.ind_fm_banner : pick_ind == 1 ? ui_st.ind_icon_bar : ui_st.ind_titles;
+		ui_frame()->focus = on ? 0 : 1;
+		return;
+	}
+	if (ui_frame()->arg == 5) {
+		bool on = pick_ind == 0 ? ui_st.ip_lock_chan : pick_ind == 1 ? ui_st.ip_unlock_side :
+			  pick_ind == 2 ? ui_st.ip_unlock_menubar : pick_ind == 3 ? ui_st.ip_unlock_p1p2 : ui_st.ip_lock_emerg;
+		ui_frame()->focus = on ? 0 : 1;
+		return;
+	}
+	if (ui_frame()->arg == 6) {
+		if (pick_ind == 0) { ui_frame()->focus = ui_st.dt_gps_fix ? 0 : 1; return; }
+		if (pick_ind == 1) { ui_frame()->focus = ui_st.dt_12h ? 0 : 1; return; }
+		uint8_t hh, mm, ss;
+		dt_live_hms(&hh, &mm, &ss);
+		dt_typed = false;
+		switch (pick_ind) {
+		case 2: dt_edit_val = ui_st.dt_tz_offset; break;
+		case 3: dt_edit_val = (int16_t)ui_st.dt_year; break;
+		case 4: dt_edit_val = ui_st.dt_month; break;
+		case 5: dt_edit_val = ui_st.dt_day; break;
+		case 6: dt_edit_val = hh; break;
+		case 7: dt_edit_val = mm; break;
+		default: dt_edit_val = ss; break;
+		}
+		ui_frame()->focus = 0;
+		return;
+	}
 	if (set_pick_is_ce()) {
 		uint16_t cur = 0;
+#if CONFIG_CHANNEL_EDIT
+		if (set_pick_is_ce_entry()) {
+			ced_edit = pick_ce;
+			ced_len = 0;
+			ced_digits[0] = 0;
+			ced_typed = false;
+			if (pick_ce == CE_RX_TONE || pick_ce == CE_TX_TONE) {
+				ced_tone = pick_ce == CE_RX_TONE ? ced_ch.rx_tone : ced_ch.tx_tone;
+			} else if (pick_ce == CE_ID) {
+				ced_val = (int32_t)ced_ch.dmr_id;
+			}
+#if CONFIG_P25 || CONFIG_NXDN || CONFIG_YSF
+			else if (pick_ce == CE_CODE) {
+#if CONFIG_P25
+				if (ced_is_p25(&ced_ch)) ced_val = ced_air.p25.rx_nac;
+#endif
+#if CONFIG_NXDN
+				if (ced_is_nxdn(&ced_ch)) ced_val = ced_air.nxdn.rx_ran;
+#endif
+#if CONFIG_YSF
+				if (ced_is_ysf(&ced_ch)) ced_val = ced_air.ysf.tx_dgid;
+#endif
+			}
+#if CONFIG_YSF
+			else if (pick_ce == CE_RX_DGID) {
+				ced_val = ced_air.ysf.rx_dgid;
+			}
+#endif
+#endif
+			ui_frame()->focus = 0;
+			return;
+		}
+		if (pick_ce == CE_MODE) {
+			bool listen = radio_listen_band(ced_ch.rx_hz);
+			uint8_t cur_s = ced_step_of(&ced_ch);
+			pick_mode_n = 0;
+			for (uint8_t s = 0; s < CED_STEPS; s++) {
+				if (ced_step_ok(s, listen)) {
+					if (s == cur_s) cur = pick_mode_n;
+					pick_modes[pick_mode_n++] = s;
+				}
+			}
+			ui_frame()->focus = cur;
+			return;
+		}
+		if (pick_ce == CE_POWER) {
+			cur = ced_ch.power < board.power_count ? ced_ch.power : board.power_count;
+			ui_frame()->focus = cur;
+			return;
+		}
+		if (pick_ce == CE_CC) {
+			ui_frame()->focus = ced_ch.color_code < 16u ? ced_ch.color_code : 0u;
+			return;
+		}
+		if (pick_ce == CE_TOT) {
+			for (uint16_t k = 0; k < sizeof pick_tots / sizeof pick_tots[0]; k++) {
+				if (pick_tots[k] == ced_ch.tot_s) { cur = k; break; }
+			}
+			ui_frame()->focus = cur;
+			return;
+		}
+#endif
 		switch (pick_ce) {
 		case CE_RX_ONLY: cur = ced_ch.rx_only ? 0 : 1; break;
 		case CE_BW: cur = ced_ch.bw == RADIO_BW_25K ? 1 : 0; break;
@@ -8277,6 +8454,14 @@ static void set_pick_enter(void)
 		case CE_SCAN: cur = !ced_ch.scan_skip ? 0 : 1; break;
 		case CE_ECO: cur = !ced_ch.no_eco ? 0 : 1; break;
 		case CE_TS: cur = ced_ch.timeslot == 2 ? 1 : 0; break;
+		case CE_ALIAS1: cur = (ced_ch.alias_tx & CODEPLUG_ALIAS_TS1_TEXT) ? 0 : 1; break;
+		case CE_ALIAS2: cur = (ced_ch.alias_tx & CODEPLUG_ALIAS_TS2_TEXT) ? 0 : 1; break;
+#if CONFIG_YSF
+		case CE_YSF_VOICE: cur = ced_air.ysf.tx_vw ? 1 : 0; break;
+#endif
+#if CONFIG_NXDN
+		case CE_RATE: cur = ced_air.nxdn.rate9600 ? 1 : 0; break;
+#endif
 		default: break;
 		}
 		ui_frame()->focus = cur;
@@ -8322,8 +8507,38 @@ static const char *set_pick_title(void)
 {
 	if (ui_frame()->arg == 2) return "Type";
 	if (ui_frame()->arg == 3) return "Timeslot";
+	if (ui_frame()->arg == 4) {
+		return pick_ind == 0 ? "FM Banner" : pick_ind == 1 ? "Icon bar" : "Titles";
+	}
+	if (ui_frame()->arg == 5) {
+		static const char *const ip_t[5] = {
+			"Lock chan knob", "Unlock side keys", "Unlock menu bar", "Unlock P1/P2", "Lock emergency"
+		};
+		return ip_t[pick_ind < 5u ? pick_ind : 0u];
+	}
+	if (ui_frame()->arg == 6) {
+		static const char *const dt_t[9] = {
+			"GPS fix", "Time Format", "Time Zone", "Year", "Month", "Day", "Hour", "Minute", "Second"
+		};
+		return dt_t[pick_ind < 9u ? pick_ind : 0u];
+	}
 	if (set_pick_is_ce()) {
 		switch (pick_ce) {
+		case CE_MODE: return "Mode";
+		case CE_POWER: return "TX power";
+		case CE_RX: return "RX freq";
+		case CE_TX: return "TX freq";
+		case CE_ID: return "Radio ID";
+		case CE_RX_TONE: return "RX tone";
+		case CE_TX_TONE: return "TX tone";
+		case CE_CC: return "Color code";
+		case CE_TOT: return "TX timeout";
+		case CE_CODE: return ced_is_nxdn(&ced_ch) ? "RAN" : ced_is_ysf(&ced_ch) ? "TX DG-ID" : "NAC";
+		case CE_RX_DGID: return "RX DG-ID";
+		case CE_YSF_VOICE: return "Voice mode";
+		case CE_RATE: return "Rate";
+		case CE_ALIAS1: return "Alias TS1";
+		case CE_ALIAS2: return "Alias TS2";
 		case CE_RX_ONLY: return "RX only";
 		case CE_BW: return "Bandwidth";
 		case CE_BCL: return "Busy lockout";
@@ -8359,13 +8574,104 @@ static void set_pick_item(uint16_t i, ui_item_t *it)
 		str_copy(it->label, sizeof it->label, i == 0 ? "Channel" : i == 1 ? "TS 1" : "TS 2");
 		return;
 	}
+	if (ui_frame()->arg == 4 || ui_frame()->arg == 5) {
+		str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
+		return;
+	}
+	if (ui_frame()->arg == 6) {
+		if (pick_ind == 0) { str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off"); return; }
+		if (pick_ind == 1) { str_copy(it->label, sizeof it->label, i == 0 ? "12-hour" : "24-hour"); return; }
+		it->flags |= UI_ITEM_EDIT;
+		sbuf_t b;
+		sb_init(&b, it->label, sizeof it->label);
+		if (pick_ind == 2) {
+			sb_str(&b, dt_edit_val >= 0 ? "UTC+" : "UTC-");
+			sb_u32(&b, (uint32_t)(dt_edit_val >= 0 ? dt_edit_val : -dt_edit_val), 1);
+		} else if (pick_ind == 3) {
+			sb_u32(&b, (uint32_t)(dt_edit_val > 0 ? dt_edit_val : 0), 4);
+		} else {
+			sb_u32(&b, (uint32_t)(dt_edit_val > 0 ? dt_edit_val : 0), 2);
+		}
+		return;
+	}
 	if (set_pick_is_ce()) {
+#if CONFIG_CHANNEL_EDIT
+		sbuf_t b;
+		sb_init(&b, it->label, sizeof it->label);
+		if (set_pick_is_ce_entry()) {
+			it->flags |= UI_ITEM_EDIT;
+			if (pick_ce == CE_RX || pick_ce == CE_TX) {
+				if (ced_len > 0) {
+					for (uint8_t k = 0; k < ced_len; k++) {
+						if (k == 3) sb_chr(&b, '.');
+						sb_chr(&b, ced_digits[k]);
+					}
+					sb_chr(&b, '|');
+				} else {
+					sb_freq(&b, pick_ce == CE_RX ? ced_ch.rx_hz : ced_ch.tx_hz);
+				}
+			} else if (pick_ce == CE_ID) {
+				if (ced_len > 0) {
+					sb_str(&b, ced_digits);
+					sb_chr(&b, '|');
+				} else if (ced_ch.dmr_id == 0) {
+					sb_str(&b, "Radio's");
+				} else {
+					sb_u32(&b, ced_ch.dmr_id, 1);
+				}
+			} else if (pick_ce == CE_RX_TONE || pick_ce == CE_TX_TONE) {
+				subtone_t t = ced_tone;
+				if (ced_len > 0) {
+					sb_str(&b, ced_digits);
+					sb_chr(&b, '|');
+				} else {
+					sb_tone(&b, &t);
+				}
+			} else if (pick_ce == CE_CODE) {
+				if (ced_is_p25(&ced_ch)) {
+					if (ced_len > 0) { sb_str(&b, ced_digits); sb_chr(&b, '|'); }
+					else {
+						static const char hx[] = "0123456789ABCDEF";
+						sb_chr(&b, hx[(ced_val >> 8) & 0xF]);
+						sb_chr(&b, hx[(ced_val >> 4) & 0xF]);
+						sb_chr(&b, hx[ced_val & 0xF]);
+					}
+				} else {
+					sb_i32(&b, ced_val);
+				}
+			} else if (pick_ce == CE_RX_DGID) {
+				sb_i32(&b, ced_val);
+			}
+			return;
+		}
+		if (pick_ce == CE_MODE && i < pick_mode_n) {
+			static const char *const mn[CED_STEPS] = { "FM", "DMR", "P25", "NXDN", "YSF" };
+			str_copy(it->label, sizeof it->label, mn[pick_modes[i]]);
+			return;
+		}
+		if (pick_ce == CE_POWER) {
+			sb_ced_power(&b, i < board.power_count ? (int32_t)i : -1, ced_ch.tx_hz);
+			return;
+		}
+		if (pick_ce == CE_CC) {
+			sb_u32(&b, i, 1);
+			return;
+		}
+		if (pick_ce == CE_TOT && i < sizeof pick_tots / sizeof pick_tots[0]) {
+			sb_ced_tot(&b, pick_tots[i]);
+			return;
+		}
+#endif
 		if (pick_ce == CE_BW)
 			str_copy(it->label, sizeof it->label, i == 0 ? "12.5 kHz" : "25 kHz");
 		else if (pick_ce == CE_BCL)
 			str_copy(it->label, sizeof it->label, i == 0 ? "Off" : i == 1 ? "Carrier" : "ToneSq");
 		else if (pick_ce == CE_TS)
 			str_copy(it->label, sizeof it->label, i == 0 ? "TS1" : "TS2");
+		else if (pick_ce == CE_YSF_VOICE)
+			str_copy(it->label, sizeof it->label, i == 0 ? "DN" : "VW");
+		else if (pick_ce == CE_RATE)
+			str_copy(it->label, sizeof it->label, i == 0 ? "4800" : "9600");
 		else
 			str_copy(it->label, sizeof it->label, i == 0 ? "On" : "Off");
 		return;
@@ -8439,7 +8745,101 @@ static void set_pick_select(uint16_t i, bool hold)
 		ui_pop();
 		return;
 	}
+	if (ui_frame()->arg == 4) {
+		bool on = (i == 0);
+		if (pick_ind == 0) ui_st.ind_fm_banner = on;
+		else if (pick_ind == 1) ui_st.ind_icon_bar = on;
+		else ui_st.ind_titles = on;
+		ui_svc_apx_ind_save(ui_st.ind_fm_banner, ui_st.ind_icon_bar, ui_st.ind_titles);
+		ui_toast("Saved");
+		ui_pop();
+		return;
+	}
+	if (ui_frame()->arg == 5) {
+		bool on = (i == 0);
+		if (pick_ind == 0) ui_st.ip_lock_chan = on;
+		else if (pick_ind == 1) ui_st.ip_unlock_side = on;
+		else if (pick_ind == 2) ui_st.ip_unlock_menubar = on;
+		else if (pick_ind == 3) ui_st.ip_unlock_p1p2 = on;
+		else ui_st.ip_lock_emerg = on;
+		apx_save_prefs();
+		ui_toast("Saved");
+		ui_pop();
+		return;
+	}
+	if (ui_frame()->arg == 6) {
+		uint8_t hh, mm, ss;
+		dt_live_hms(&hh, &mm, &ss);
+		if (pick_ind == 0) {
+			ui_st.dt_gps_fix = (i == 0);
+			apx_save_prefs();
+		} else if (pick_ind == 1) {
+			ui_st.dt_12h = (i == 0);
+			apx_save_prefs();
+		} else if (pick_ind == 2) {
+			if (dt_edit_val < -12) dt_edit_val = -12;
+			if (dt_edit_val > 14) dt_edit_val = 14;
+			ui_st.dt_tz_offset = (int8_t)dt_edit_val;
+			apx_save_prefs();
+		} else if (pick_ind == 3) {
+			if (dt_edit_val < 2000) dt_edit_val = 2000;
+			if (dt_edit_val > 2099) dt_edit_val = 2099;
+			ui_st.dt_year = (uint16_t)dt_edit_val;
+		} else if (pick_ind == 4) {
+			if (dt_edit_val < 1) dt_edit_val = 1;
+			if (dt_edit_val > 12) dt_edit_val = 12;
+			ui_st.dt_month = (uint8_t)dt_edit_val;
+		} else if (pick_ind == 5) {
+			if (dt_edit_val < 1) dt_edit_val = 1;
+			if (dt_edit_val > 31) dt_edit_val = 31;
+			ui_st.dt_day = (uint8_t)dt_edit_val;
+		} else if (pick_ind == 6) {
+			if (dt_edit_val < 0) dt_edit_val = 0;
+			if (dt_edit_val > 23) dt_edit_val = 23;
+			dt_commit_hms((uint8_t)dt_edit_val, mm, ss);
+		} else if (pick_ind == 7) {
+			if (dt_edit_val < 0) dt_edit_val = 0;
+			if (dt_edit_val > 59) dt_edit_val = 59;
+			dt_commit_hms(hh, (uint8_t)dt_edit_val, ss);
+		} else {
+			if (dt_edit_val < 0) dt_edit_val = 0;
+			if (dt_edit_val > 59) dt_edit_val = 59;
+			dt_commit_hms(hh, mm, (uint8_t)dt_edit_val);
+		}
+		ui_toast("Saved");
+		ui_pop();
+		return;
+	}
 	if (set_pick_is_ce()) {
+#if CONFIG_CHANNEL_EDIT
+		if (set_pick_is_ce_entry()) {
+			ced_commit();
+			if (ced_edit == CE_NONE) {
+				ui_pop();
+			}
+			return;
+		}
+		if (pick_ce == CE_MODE && i < pick_mode_n) {
+			ced_step_set(&ced_ch, pick_modes[i]);
+			ui_pop();
+			return;
+		}
+		if (pick_ce == CE_POWER) {
+			ced_ch.power = i < board.power_count ? (uint8_t)i : CODEPLUG_POWER_DEFAULT;
+			ui_pop();
+			return;
+		}
+		if (pick_ce == CE_CC) {
+			ced_ch.color_code = (uint8_t)(i & 0x0Fu);
+			ui_pop();
+			return;
+		}
+		if (pick_ce == CE_TOT && i < sizeof pick_tots / sizeof pick_tots[0]) {
+			ced_ch.tot_s = pick_tots[i];
+			ui_pop();
+			return;
+		}
+#endif
 		switch (pick_ce) {
 		case CE_RX_ONLY: ced_ch.rx_only = (i == 0); break;
 		case CE_BW: ced_ch.bw = (i == 1) ? RADIO_BW_25K : RADIO_BW_12K5; break;
@@ -8454,9 +8854,22 @@ static void set_pick_select(uint16_t i, bool hold)
 		case CE_SCAN: ced_ch.scan_skip = (i == 1); break;
 		case CE_ECO: ced_ch.no_eco = (i == 1); break;
 		case CE_TS: ced_ch.timeslot = (i == 1) ? 2 : 1; break;
+		case CE_ALIAS1:
+			if (i == 0) ced_ch.alias_tx |= CODEPLUG_ALIAS_TS1_TEXT;
+			else ced_ch.alias_tx &= (uint8_t)~CODEPLUG_ALIAS_TS1_TEXT;
+			break;
+		case CE_ALIAS2:
+			if (i == 0) ced_ch.alias_tx |= CODEPLUG_ALIAS_TS2_TEXT;
+			else ced_ch.alias_tx &= (uint8_t)~CODEPLUG_ALIAS_TS2_TEXT;
+			break;
+#if CONFIG_YSF
+		case CE_YSF_VOICE: ced_air.ysf.tx_vw = (i == 1); break;
+#endif
+#if CONFIG_NXDN
+		case CE_RATE: ced_air.nxdn.rate9600 = (i == 1); break;
+#endif
 		default: break;
 		}
-		ui_toast("Saved");
 		ui_pop();
 		return;
 	}
@@ -8525,6 +8938,83 @@ static void set_pick_select(uint16_t i, bool hold)
 
 static bool set_pick_key(const input_event_t *ev)
 {
+	if (ui_frame()->arg == 6 && pick_ind >= 2u) {
+		if (ev->gesture != GESTURE_PRESS && ev->gesture != GESTURE_REPEAT && ev->action != ACT_ENC_STEP)
+			return false;
+		if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+			int16_t d = (int16_t)(ev->action - ACT_DIGIT_0);
+			int16_t max_v = (pick_ind == 3) ? 9999 : 99;
+			if (!dt_typed) {
+				dt_edit_val = d;
+				dt_typed = true;
+			} else if (dt_edit_val * 10 + d <= max_v) {
+				dt_edit_val = (int16_t)(dt_edit_val * 10 + d);
+			} else {
+				dt_edit_val = d;
+			}
+			ui_dirty();
+			return true;
+		}
+		if (ev->action == ACT_BACK) {
+			if (dt_typed && dt_edit_val != 0) {
+				dt_edit_val /= 10;
+				ui_dirty();
+			} else {
+				ui_pop();
+			}
+			return true;
+		}
+		int dir = 0;
+		if (ev->action == ACT_NAV_UP || ev->action == ACT_NAV_RIGHT) dir = 1;
+		else if (ev->action == ACT_NAV_DOWN || ev->action == ACT_NAV_LEFT) dir = -1;
+		else if (ev->action == ACT_ENC_STEP) dir = ev->value > 0 ? 1 : -1;
+		if (dir != 0) {
+			int16_t lo = 0, hi = 59;
+			switch (pick_ind) {
+			case 2: lo = -12; hi = 14; break;
+			case 3: lo = 2025; hi = 2035; break;
+			case 4: lo = 1; hi = 12; break;
+			case 5: lo = 1; hi = 31; break;
+			case 6: lo = 0; hi = 23; break;
+			default: lo = 0; hi = 59; break;
+			}
+			dt_edit_val = (int16_t)(dt_edit_val + dir);
+			if (dt_edit_val > hi) dt_edit_val = lo;
+			if (dt_edit_val < lo) dt_edit_val = hi;
+			dt_typed = false;
+			ui_dirty();
+			return true;
+		}
+		return false;
+	}
+#if CONFIG_CHANNEL_EDIT
+	if (set_pick_is_ce_entry()) {
+		if (ev->gesture != GESTURE_PRESS && ev->gesture != GESTURE_REPEAT)
+			return false;
+		if (ev->action == ACT_NAV_UP || ev->action == ACT_NAV_DOWN) {
+			ced_spin(ev->action == ACT_NAV_UP ? 1 : -1);
+			ui_dirty();
+			return true;
+		}
+		if (ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+			ced_digit((char)('0' + (ev->action - ACT_DIGIT_0)));
+			ui_dirty();
+			return true;
+		}
+		if (ev->action == ACT_BACK) {
+			if (ced_len > 0) {
+				ced_digits[--ced_len] = 0;
+				if (pick_ce == CE_ID) ced_val /= 10;
+				ui_dirty();
+			} else {
+				ced_edit = CE_NONE;
+				ui_pop();
+			}
+			return true;
+		}
+		return false;
+	}
+#endif
 	if (!set_pick_is_entry() || !pick_editing)
 		return false;
 	if (ev->gesture != GESTURE_PRESS && ev->gesture != GESTURE_REPEAT)
@@ -9046,10 +9536,6 @@ static void apx_save_prefs(void)
 }
 
 // --- V2.1h: Settings > My Radio > Date and Time (live ticking + keypad/arrow <edit> with OK save / Back revert) ---
-static bool dt_editing;
-static bool dt_typed;
-static int16_t dt_edit_val;
-
 static void dt_ensure_init(void)
 {
 	if (ui_st.dt_year == 0) {
@@ -9141,6 +9627,11 @@ static void dt_item(uint16_t i, ui_item_t *it)
 static void dt_select(uint16_t i, bool lng)
 {
 	(void)lng;
+	if (ui_st.menu_large) {
+		pick_ind = (uint8_t)i;
+		ui_push(SCR_SET_PICK, 6);
+		return;
+	}
 	uint8_t hh, mm, ss;
 	dt_live_hms(&hh, &mm, &ss);
 	if (i == 0) {
@@ -9304,6 +9795,11 @@ static void ipset_item(uint16_t i, ui_item_t *it)
 static void ipset_select(uint16_t i, bool lng)
 {
 	(void)lng;
+	if (ui_st.menu_large) {
+		pick_ind = (uint8_t)i;
+		ui_push(SCR_SET_PICK, 5);
+		return;
+	}
 	switch (i) {
 	case 0: ui_st.ip_lock_chan = !ui_st.ip_lock_chan; break;
 	case 1: ui_st.ip_unlock_side = !ui_st.ip_unlock_side; break;
@@ -9319,6 +9815,406 @@ static const ui_scr_def_t idiot_set_screen = {
 	.count = ipset_count, .item = ipset_item, .select = ipset_select,
 };
 
+// V3.2: Settings > Display > RX/TX indicators (FM Banner, Icon bar, Titles)
+static uint16_t rxtx_ind_count(void) { return 3; }
+static void rxtx_ind_item(uint16_t i, ui_item_t *it)
+{
+	if (i == 0) {
+		str_copy(it->label, sizeof it->label, "FM Banner");
+		str_copy(it->value, sizeof it->value, ui_st.ind_fm_banner ? "On" : "Off");
+	} else if (i == 1) {
+		str_copy(it->label, sizeof it->label, "Icon bar");
+		str_copy(it->value, sizeof it->value, ui_st.ind_icon_bar ? "On" : "Off");
+	} else {
+		str_copy(it->label, sizeof it->label, "Titles");
+		str_copy(it->value, sizeof it->value, ui_st.ind_titles ? "On" : "Off");
+	}
+}
+static void rxtx_ind_select(uint16_t i, bool lng)
+{
+	(void)lng;
+	if (ui_st.menu_large) {
+		pick_ind = (uint8_t)i;
+		ui_push(SCR_SET_PICK, 4);
+		return;
+	}
+	if (i == 0) ui_st.ind_fm_banner = !ui_st.ind_fm_banner;
+	else if (i == 1) ui_st.ind_icon_bar = !ui_st.ind_icon_bar;
+	else ui_st.ind_titles = !ui_st.ind_titles;
+	ui_svc_apx_ind_save(ui_st.ind_fm_banner, ui_st.ind_icon_bar, ui_st.ind_titles);
+}
+static const char *rxtx_ind_title(void) { return "RX/TX indicators"; }
+static const ui_scr_def_t rxtx_ind_screen = {
+	.name = "rxtx-ind", .flags = SF_LIST, .title = rxtx_ind_title, .hint_fn = dt_hint_s,
+	.count = rxtx_ind_count, .item = rxtx_ind_item, .select = rxtx_ind_select,
+};
+
+// ======================= V3.2 Settings > Talk & Listen > MDC1200 & QCII =======================
+
+static void sb_hex4(sbuf_t *b, uint16_t v)
+{
+	static const char hx[] = "0123456789ABCDEF";
+	sb_chr(b, hx[(v >> 12) & 0xFu]);
+	sb_chr(b, hx[(v >> 8) & 0xFu]);
+	sb_chr(b, hx[(v >> 4) & 0xFu]);
+	sb_chr(b, hx[v & 0xFu]);
+}
+
+static void sb_dhz(sbuf_t *b, uint16_t dhz)
+{
+	if (dhz == 0) {
+		sb_str(b, "Off");
+		return;
+	}
+	sb_u32(b, dhz / 10u, 1);
+	sb_chr(b, '.');
+	sb_u32(b, dhz % 10u, 1);
+	sb_str(b, " Hz");
+}
+
+static uint16_t sig_set_count(void) { return 17; }
+
+static void sig_set_item(uint16_t i, ui_item_t *it)
+{
+	static const char *const lbl[17] = {
+		"FM Signaling", "MDC Own ID", "MDC PTT ID", "MDC RX Decode", "MDC DOS Mute",
+		"MDC Emergency", "MDC Auto-ACK", "QCII Format", "QCII Tone A ms", "QCII Gap ms",
+		"QCII Tone B ms", "QCII Long ms", "QCII RX Tone A", "QCII RX Tone B",
+		"QCII Group Tone", "QCII RX Mode", "QCII Auto Reset"
+	};
+	static const char *const fm_m[4] = { "Off", "MDC1200", "QCII", "Both" };
+	static const char *const ptt_m[4] = { "Off", "Pre (BOT)", "Post (EOT)", "Both" };
+	static const char *const emg_m[3] = { "Off", "Audible", "Silent" };
+	static const char *const qfmt_m[3] = { "1+3s (Moto)", "0.4+0.8s", "Long 4s" };
+	static const char *const qrx_m[3] = { "Off", "Alert Only", "Pager Mute" };
+	static const char *const qrst_m[3] = { "Manual", "15s", "30s" };
+	const fm_sig_cfg_t *c = fm_sig_cfg();
+	str_copy(it->label, sizeof it->label, i < 17u ? lbl[i] : "");
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	switch (i) {
+	case 0:  sb_str(&b, fm_m[c->fm_sig_mode & 3u]); break;
+	case 1:  sb_hex4(&b, c->mdc_own_id); break;
+	case 2:  sb_str(&b, ptt_m[c->mdc_ptt_id & 3u]); break;
+	case 3:  sb_str(&b, c->mdc_rx_decode ? "On" : "Off"); break;
+	case 4:  sb_str(&b, c->mdc_dos_mute ? "On" : "Off"); break;
+	case 5:  sb_str(&b, emg_m[c->mdc_emg_mode < 3u ? c->mdc_emg_mode : 0u]); break;
+	case 6:  sb_str(&b, c->mdc_respond ? "On" : "Off"); break;
+	case 7:  sb_str(&b, qfmt_m[c->qcii_fmt < 3u ? c->qcii_fmt : 0u]); break;
+	case 8:  sb_u32(&b, c->qcii_a_ms, 1); sb_str(&b, " ms"); break;
+	case 9:  sb_u32(&b, c->qcii_gap_ms, 1); sb_str(&b, " ms"); break;
+	case 10: sb_u32(&b, c->qcii_b_ms, 1); sb_str(&b, " ms"); break;
+	case 11: sb_u32(&b, c->qcii_long_ms, 1); sb_str(&b, " ms"); break;
+	case 12: sb_dhz(&b, c->qcii_rx_a_dhz); break;
+	case 13: sb_dhz(&b, c->qcii_rx_b_dhz); break;
+	case 14: sb_dhz(&b, c->qcii_rx_grp_dhz); break;
+	case 15: sb_str(&b, qrx_m[c->qcii_rx_mode < 3u ? c->qcii_rx_mode : 0u]); break;
+	case 16: sb_str(&b, qrst_m[c->qcii_reset < 3u ? c->qcii_reset : 0u]); break;
+	default: break;
+	}
+	if (ui_st.menu_large && it->value[0] != 0) {
+		size_t n = strlen(it->label);
+		if (n + 2u < sizeof it->label) {
+			it->label[n] = ':';
+			it->label[n + 1u] = ' ';
+			str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
+		}
+	}
+}
+
+static void sig_set_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	fm_sig_cfg_t *c = fm_sig_cfg();
+	switch (i) {
+	case 0:  c->fm_sig_mode = (uint8_t)((c->fm_sig_mode + 1u) % 4u); break;
+	case 1:  c->mdc_own_id = (c->mdc_own_id >= 0xFFFEu) ? 0x0001u : (uint16_t)(c->mdc_own_id + 1u); break;
+	case 2:  c->mdc_ptt_id = (uint8_t)((c->mdc_ptt_id + 1u) % 4u); break;
+	case 3:  c->mdc_rx_decode = !c->mdc_rx_decode; break;
+	case 4:  c->mdc_dos_mute = !c->mdc_dos_mute; break;
+	case 5:  c->mdc_emg_mode = (uint8_t)((c->mdc_emg_mode + 1u) % 3u); break;
+	case 6:  c->mdc_respond = !c->mdc_respond; break;
+	case 7:
+		c->qcii_fmt = (uint8_t)((c->qcii_fmt + 1u) % 3u);
+		if (c->qcii_fmt == QCII_FMT_1_3) { c->qcii_a_ms = 1000u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 3000u; }
+		else if (c->qcii_fmt == QCII_FMT_FAST) { c->qcii_a_ms = 400u; c->qcii_gap_ms = 0u; c->qcii_b_ms = 800u; }
+		break;
+	case 8:  c->qcii_a_ms = (c->qcii_a_ms >= 5000u) ? 200u : (uint16_t)(c->qcii_a_ms + 200u); break;
+	case 9:  c->qcii_gap_ms = (c->qcii_gap_ms >= 1000u) ? 0u : (uint16_t)(c->qcii_gap_ms + 100u); break;
+	case 10: c->qcii_b_ms = (c->qcii_b_ms >= 5000u) ? 200u : (uint16_t)(c->qcii_b_ms + 200u); break;
+	case 11: c->qcii_long_ms = (c->qcii_long_ms >= 8000u) ? 1000u : (uint16_t)(c->qcii_long_ms + 500u); break;
+	case 12: c->qcii_rx_a_dhz = (c->qcii_rx_a_dhz >= 31000u) ? 3000u : (uint16_t)(c->qcii_rx_a_dhz + 100u); break;
+	case 13: c->qcii_rx_b_dhz = (c->qcii_rx_b_dhz >= 31000u) ? 3000u : (uint16_t)(c->qcii_rx_b_dhz + 100u); break;
+	case 14: c->qcii_rx_grp_dhz = (c->qcii_rx_grp_dhz >= 31000u) ? 0u : (c->qcii_rx_grp_dhz == 0u ? 10069u : (uint16_t)(c->qcii_rx_grp_dhz + 100u)); break;
+	case 15: c->qcii_rx_mode = (uint8_t)((c->qcii_rx_mode + 1u) % 3u); break;
+	case 16: c->qcii_reset = (uint8_t)((c->qcii_reset + 1u) % 3u); break;
+	default: break;
+	}
+	ui_dirty();
+}
+
+static const char *sig_set_title(void) { return "MDC1200 & QCII"; }
+static const char *sig_set_hint(void) { return "OK: Change  Back"; }
+
+static const ui_scr_def_t sig_set_screen = {
+	.name = "sig_set", .flags = SF_LIST, .title = sig_set_title, .hint_fn = sig_set_hint,
+	.count = sig_set_count, .item = sig_set_item, .select = sig_set_select,
+};
+
+// ======================= V3.2 Tools > Dispatch Console =======================
+
+static uint16_t disp_target_id = 0x1002u;
+
+static uint16_t disp_count(void) { return 4; }
+static void disp_item(uint16_t i, ui_item_t *it)
+{
+	static const char *const lbl[4] = { "MDC1200 Console", "QCII Pager", "Signaling Log", "Signaling Settings" };
+	str_copy(it->label, sizeof it->label, i < 4u ? lbl[i] : "");
+	if (i == 2) {
+		sbuf_t b;
+		sb_init(&b, it->value, sizeof it->value);
+		sb_u32(&b, fm_sig_log_count(), 1);
+	}
+}
+static void disp_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (i == 0) ui_push(SCR_DISP_MDC, 0);
+	else if (i == 1) ui_push(SCR_DISP_QCII, 0);
+	else if (i == 2) ui_push(SCR_DISP_LOG, 0);
+	else if (i == 3) ui_push(SCR_SIG_SET, 0);
+}
+static const char *disp_title(void) { return "Dispatch"; }
+static const ui_scr_def_t dispatch_screen = {
+	.name = "dispatch", .flags = SF_LIST | SF_FIELD, .title = disp_title,
+	.count = disp_count, .item = disp_item, .select = disp_select,
+};
+
+// --- MDC1200 Dispatch Console ---
+static uint16_t disp_mdc_count(void) { return 8; }
+static void disp_mdc_item(uint16_t i, ui_item_t *it)
+{
+	static const char *const lbl[8] = {
+		"Target ID", "Call Alert", "Radio Check", "Selective Call",
+		"Emergency ACK", "Send Status (01)", "Stun Radio", "Revive Radio"
+	};
+	str_copy(it->label, sizeof it->label, i < 8u ? lbl[i] : "");
+	if (i == 0) {
+		sbuf_t b;
+		sb_init(&b, it->value, sizeof it->value);
+		sb_hex4(&b, disp_target_id);
+		if (ui_st.menu_large) {
+			size_t n = strlen(it->label);
+			if (n + 2u < sizeof it->label) {
+				it->label[n] = ':';
+				it->label[n + 1u] = ' ';
+				str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
+			}
+		}
+	}
+}
+static void disp_mdc_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (i == 0) {
+		disp_target_id = (disp_target_id >= 0xFFFEu) ? 0x0001u : (uint16_t)(disp_target_id + 1u);
+		ui_dirty();
+		return;
+	}
+	uint8_t op = MDC_OP_CALL_ALERT, arg = 0x89u;
+	const char *msg = "Sent Call Alert";
+	switch (i) {
+	case 1: op = MDC_OP_CALL_ALERT; arg = 0x89u; msg = "Sent Call Alert"; break;
+	case 2: op = MDC_OP_RADIO_CHK;  arg = 0x85u; msg = "Sent Radio Check"; break;
+	case 3: op = MDC_OP_SELCALL;    arg = 0x80u; msg = "Sent SelCall"; break;
+	case 4: op = MDC_OP_ACK;        arg = 0x00u; msg = "Sent Emg ACK"; break;
+	case 5: op = MDC_OP_STATUS;     arg = 0x01u; msg = "Sent Status 01"; break;
+	case 6: op = MDC_OP_STUN;       arg = MDC_ARG_STUN;   msg = "Sent Stun"; break;
+	case 7: op = MDC_OP_STUN;       arg = MDC_ARG_REVIVE; msg = "Sent Revive"; break;
+	default: return;
+	}
+	if (ui_svc_fm_sig_send_mdc(op, arg, disp_target_id))
+		ui_toast(msg);
+	else
+		ui_toast("FM TX unavailable");
+}
+static const char *disp_mdc_title(void) { return "MDC1200 Console"; }
+static const char *disp_mdc_hint(void) { return "OK: Send  Back"; }
+static const ui_scr_def_t disp_mdc_screen = {
+	.name = "disp_mdc", .flags = SF_LIST | SF_FIELD, .title = disp_mdc_title, .hint_fn = disp_mdc_hint,
+	.count = disp_mdc_count, .item = disp_mdc_item, .select = disp_mdc_select,
+};
+
+// --- QCII Pager Console (0-9 instant page, Hold OK to edit preset) ---
+static uint8_t qcii_edit_idx;
+
+static void qcii_fire_preset(uint8_t idx)
+{
+	if (idx >= QCII_PRESETS_MAX) return;
+	const qcii_preset_t *p = &fm_sig_qcii_presets()[idx];
+	if (ui_svc_fm_sig_send_qcii(p->tone_a_dhz, p->tone_b_dhz, p->a_ms, p->gap_ms, p->b_ms, p->long_ms, p->fmt)) {
+		sbuf_t b;
+		sb_init(&b, toast_msg, sizeof toast_msg);
+		sb_str(&b, "Paged: ");
+		sb_str(&b, p->name);
+		ui_toast(toast_msg);
+	} else {
+		ui_toast("FM TX unavailable");
+	}
+}
+
+static uint16_t disp_qcii_count(void) { return QCII_PRESETS_MAX; }
+static void disp_qcii_item(uint16_t i, ui_item_t *it)
+{
+	if (i >= QCII_PRESETS_MAX) return;
+	const qcii_preset_t *p = &fm_sig_qcii_presets()[i];
+	it->num = (char)('0' + (i < 10u ? i : 0u));
+	str_copy(it->label, sizeof it->label, p->name);
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	sb_u32(&b, p->tone_a_dhz / 10u, 1);
+	if (p->tone_b_dhz != 0 && p->fmt != QCII_FMT_LONG) {
+		sb_chr(&b, '/');
+		sb_u32(&b, p->tone_b_dhz / 10u, 1);
+	} else {
+		sb_str(&b, " Long");
+	}
+}
+static void disp_qcii_select(uint16_t i, bool hold)
+{
+	if (i >= QCII_PRESETS_MAX) return;
+	if (hold) {
+		qcii_edit_idx = (uint8_t)i;
+		ui_push(SCR_DISP_QCII_EDIT, 0);
+		return;
+	}
+	qcii_fire_preset((uint8_t)i);
+}
+static bool disp_qcii_key(const input_event_t *ev)
+{
+	if (ev->gesture == GESTURE_PRESS && ev->action >= ACT_DIGIT_0 && ev->action <= ACT_DIGIT_9) {
+		uint8_t idx = (uint8_t)(ev->action - ACT_DIGIT_0);
+		ui_frame()->focus = idx;
+		qcii_fire_preset(idx);
+		ui_dirty();
+		return true;
+	}
+	return false;
+}
+static const char *disp_qcii_title(void) { return "QCII Pager"; }
+static const char *disp_qcii_hint(void) { return "0-9/OK Page  Hold Edit"; }
+static const ui_scr_def_t disp_qcii_screen = {
+	.name = "disp_qcii", .flags = SF_LIST | SF_FIELD, .title = disp_qcii_title, .hint_fn = disp_qcii_hint,
+	.count = disp_qcii_count, .item = disp_qcii_item, .select = disp_qcii_select, .key = disp_qcii_key,
+};
+
+// --- QCII Preset Editor (Tone A/B Hz, Tone A/B ms, Gap ms, Long Tone, Long ms) ---
+static uint16_t disp_qcii_edit_count(void) { return 7; }
+static void disp_qcii_edit_item(uint16_t i, ui_item_t *it)
+{
+	static const char *const lbl[7] = {
+		"Tone A Hz", "Tone B Hz", "Tone A ms", "Gap ms", "Tone B ms", "Long Tone", "Long ms"
+	};
+	const qcii_preset_t *p = &fm_sig_qcii_presets()[qcii_edit_idx < QCII_PRESETS_MAX ? qcii_edit_idx : 0u];
+	str_copy(it->label, sizeof it->label, i < 7u ? lbl[i] : "");
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	switch (i) {
+	case 0: sb_dhz(&b, p->tone_a_dhz); break;
+	case 1: sb_dhz(&b, p->tone_b_dhz); break;
+	case 2: sb_u32(&b, p->a_ms, 1); sb_str(&b, " ms"); break;
+	case 3: sb_u32(&b, p->gap_ms, 1); sb_str(&b, " ms"); break;
+	case 4: sb_u32(&b, p->b_ms, 1); sb_str(&b, " ms"); break;
+	case 5: sb_str(&b, p->fmt == QCII_FMT_LONG ? "On" : "Off"); break;
+	case 6: sb_u32(&b, p->long_ms, 1); sb_str(&b, " ms"); break;
+	default: break;
+	}
+	if (ui_st.menu_large && it->value[0] != 0) {
+		size_t n = strlen(it->label);
+		if (n + 2u < sizeof it->label) {
+			it->label[n] = ':';
+			it->label[n + 1u] = ' ';
+			str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
+		}
+	}
+}
+static void disp_qcii_edit_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	qcii_preset_t *p = fm_sig_qcii_preset_mut(qcii_edit_idx);
+	switch (i) {
+	case 0: p->tone_a_dhz = (p->tone_a_dhz >= 31000u) ? 3000u : (uint16_t)(p->tone_a_dhz + 100u); break;
+	case 1: p->tone_b_dhz = (p->tone_b_dhz >= 31000u) ? 0u : (p->tone_b_dhz == 0u ? 6009u : (uint16_t)(p->tone_b_dhz + 100u)); break;
+	case 2: p->a_ms = (p->a_ms >= 5000u) ? 200u : (uint16_t)(p->a_ms + 200u); break;
+	case 3: p->gap_ms = (p->gap_ms >= 1000u) ? 0u : (uint16_t)(p->gap_ms + 100u); break;
+	case 4: p->b_ms = (p->b_ms >= 5000u) ? 200u : (uint16_t)(p->b_ms + 200u); break;
+	case 5: p->fmt = (p->fmt == QCII_FMT_LONG) ? QCII_FMT_1_3 : QCII_FMT_LONG; break;
+	case 6: p->long_ms = (p->long_ms >= 8000u) ? 1000u : (uint16_t)(p->long_ms + 500u); break;
+	default: break;
+	}
+	ui_dirty();
+}
+static const char *disp_qcii_edit_title(void)
+{
+	return fm_sig_qcii_presets()[qcii_edit_idx < QCII_PRESETS_MAX ? qcii_edit_idx : 0u].name;
+}
+static const ui_scr_def_t disp_qcii_edit_screen = {
+	.name = "disp_qcii_edit", .flags = SF_LIST, .title = disp_qcii_edit_title,
+	.count = disp_qcii_edit_count, .item = disp_qcii_edit_item, .select = disp_qcii_edit_select,
+};
+
+// --- Signaling Log ---
+static uint16_t disp_log_count(void)
+{
+	uint8_t n = fm_sig_log_count();
+	return n == 0 ? 1u : (uint16_t)(n + 1u);
+}
+static void disp_log_item(uint16_t i, ui_item_t *it)
+{
+	uint8_t n = fm_sig_log_count();
+	if (n == 0) {
+		str_copy(it->label, sizeof it->label, "No signaling yet");
+		it->flags |= UI_ITEM_DIM;
+		return;
+	}
+	if (i >= n) {
+		str_copy(it->label, sizeof it->label, "Clear log");
+		it->flags |= UI_ITEM_WARN;
+		return;
+	}
+	const fm_sig_log_t *e = fm_sig_log_get((uint8_t)i);
+	if (!e) return;
+	sbuf_t lb, vb;
+	sb_init(&lb, it->label, sizeof it->label);
+	sb_init(&vb, it->value, sizeof it->value);
+	if (e->kind == FM_LOG_MDC_TX || e->kind == FM_LOG_MDC_RX) {
+		sb_str(&lb, e->kind == FM_LOG_MDC_TX ? "TX " : "RX ");
+		sb_str(&lb, fm_sig_mdc_op_name(e->op, e->arg));
+		sb_hex4(&vb, e->id);
+	} else {
+		sb_str(&lb, e->kind == FM_LOG_QCII_TX ? "TX QCII" : "RX QCII");
+		sb_u32(&vb, e->id / 10u, 1);
+		if (e->extra != 0) {
+			sb_chr(&vb, '/');
+			sb_u32(&vb, e->extra / 10u, 1);
+		}
+	}
+}
+static void disp_log_select(uint16_t i, bool hold)
+{
+	(void)hold;
+	if (fm_sig_log_count() > 0 && i >= fm_sig_log_count()) {
+		fm_sig_log_clear();
+		ui_toast("Log cleared");
+		ui_dirty();
+	}
+}
+static const char *disp_log_title(void) { return "Signaling Log"; }
+static const ui_scr_def_t disp_log_screen = {
+	.name = "disp_log", .flags = SF_LIST, .title = disp_log_title,
+	.count = disp_log_count, .item = disp_log_item, .select = disp_log_select,
+};
+
 const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_HOME] = &home_screen, [SCR_QUICK] = &quick_screen, [SCR_HUB] = &hub_screen,
 	[SCR_FIND] = &ui_find_screen, [SCR_ACTIONS] = &actions_screen, [SCR_CONTACTS] = &contacts_screen,
@@ -9327,6 +10223,13 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_RECENT] = &recent_screen, [SCR_ZONES] = &channels_screen, [SCR_ZONE] = &zone_screen,
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_SET_PICK] = &set_pick_screen,
+	[SCR_RXTX_IND] = &rxtx_ind_screen,
+	[SCR_SIG_SET] = &sig_set_screen,
+	[SCR_DISPATCH] = &dispatch_screen,
+	[SCR_DISP_MDC] = &disp_mdc_screen,
+	[SCR_DISP_QCII] = &disp_qcii_screen,
+	[SCR_DISP_QCII_EDIT] = &disp_qcii_edit_screen,
+	[SCR_DISP_LOG] = &disp_log_screen,
 	[SCR_PICKER] = &picker_screen, [SCR_INFO] = &info_screen, [SCR_CONFIRM] = &confirm_screen,
 #if CONFIG_DMR_TRUNK
 	[SCR_INCOMING_CALL] = &incoming_call_screen,

@@ -527,7 +527,14 @@ static bool tone_mix(int16_t *spk)
 			segs = patterns[cb_pattern].segs;
 			count = patterns[cb_pattern].count;
 		}
-		beep_gen_start(&cb_gen, segs, count, (int32_t)req_level * AMP_PER_LEVEL);
+		int32_t amp = (int32_t)req_level * AMP_PER_LEVEL;
+		if (cb_pattern == BEEP_TX_DENY) {
+			// V3.2: 300 Hz bonk rolls off on the small HT speaker; boost 1.75x (still scales with volume knob)
+			amp = (amp * 7) / 4;
+			if (amp > 30000)
+				amp = 30000;
+		}
+		beep_gen_start(&cb_gen, segs, count, amp);
 		cb_active = true;
 	}
 	if (!cb_active) {

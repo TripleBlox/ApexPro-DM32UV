@@ -603,12 +603,18 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
 	color_t swarn = filled ? ui_col.strip_warn : ui_col.warn;
 	color_t rf_col = sfg;
 	if (apx_home) {
-		// APX-style top bar: keep clean bg (no full-bar color change, no bottom line);
-		// color ONLY the antenna + RX/TX arrows (green RX, red TX, amber NO TX)
-		sbg = ui_col.bg; sfg = ui_col.fg; swarn = ui_col.warn;
-		// V2.20: On DMR, only turn the TX icon red once the mic is actually open (RDMR_TX), not during Talk Permit
+		// APX-style top bar: clean bg by default, or full-bar red TX / green RX when RX/TX indicators > Icon bar is On
 		bool tx_live = (st == RS_TX) && (v->ch.mode != RADIO_MODE_DMR || v->dmr.state == RDMR_TX);
-		rf_col = (st == RS_RX) ? ui_col.rx : tx_live ? ui_col.tx : (st == RS_TX_DENIED) ? ui_col.warn : sfg;
+		bool rx_live = (st == RS_RX);
+		if (s != NULL && s->ind_icon_bar && (tx_live || rx_live)) {
+			sbg = tx_live ? ui_col.tx : ui_col.rx;
+			sfg = ui_col.pill_fg;
+			swarn = sfg;
+			rf_col = sfg;
+		} else {
+			sbg = ui_col.bg; sfg = ui_col.fg; swarn = ui_col.warn;
+			rf_col = rx_live ? ui_col.rx : tx_live ? ui_col.tx : (st == RS_TX_DENIED) ? ui_col.warn : sfg;
+		}
 		filled = false;
 	}
 	if (filled && st == RS_IDLE) {
@@ -1536,7 +1542,11 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
 			bool show_mhz = tw + L->small->w / 2 + mw <= w;
 			int total = tw + (show_mhz ? L->small->w / 2 + mw : 0);
 			int sx = total < w ? (w - total) / 2 : 0;
-			int ex = gfx_text(L->large, sx, y, buf, s->entry ? ui_col.warn : tx ? ui_col.tx : ui_col.fg);
+			bool tx_live = (v->state == RS_TX) && (v->ch.mode != RADIO_MODE_DMR || v->dmr.state == RDMR_TX);
+			color_t tc = s->entry ? ui_col.warn :
+				     (tx_live && (tx || s->ind_titles)) ? ui_col.tx :
+				     (v->state == RS_RX && s->ind_titles) ? ui_col.rx : ui_col.fg;
+			int ex = gfx_text(L->large, sx, y, buf, tc);
 			if (show_mhz)
 				gfx_text(L->small, ex + L->small->w / 2, base - L->small->ascent, "MHz", ui_col.dim);
 			return;
@@ -1561,7 +1571,10 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
 		int nw = gfx_text_width(nf, fit) + (v->temporary ? L->medium->w : 0);
 		int cx = nw < w ? (w - nw) / 2 : 0;
 		int ny = nf == L->large ? y : base - nf->ascent;
-		int ex = gfx_text(nf, cx, ny, fit, ui_col.fg);
+		bool tx_live = (v->state == RS_TX) && (v->ch.mode != RADIO_MODE_DMR || v->dmr.state == RDMR_TX);
+		color_t tc = (s->ind_titles && tx_live) ? ui_col.tx :
+			     (s->ind_titles && v->state == RS_RX) ? ui_col.rx : ui_col.fg;
+		int ex = gfx_text(nf, cx, ny, fit, tc);
 		if (v->temporary)
 			gfx_text(L->medium, ex, base - L->medium->ascent, GLYPH_DOT, ui_col.warn);
 		return;
@@ -3398,7 +3411,10 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 		sb_str(&b, v->ch.name);
 	const font_t *f = large_font(buf, room, form, sizeof form);
 	gfx_text_fit(f, form, w, fit, sizeof fit);
-	gfx_text(f, 0, y, fit, tx ? ui_col.tx : ui_col.fg);
+	bool tx_live = (v->state == RS_TX) && (v->ch.mode != RADIO_MODE_DMR || v->dmr.state == RDMR_TX);
+	color_t tc = (tx || (s->ind_titles && tx_live)) ? ui_col.tx :
+		     (s->ind_titles && v->state == RS_RX) ? ui_col.rx : ui_col.fg;
+	gfx_text(f, 0, y, fit, tc);
 	y += room;
 	sb_init(&b, buf, sizeof buf);
 #if CONFIG_DMR
@@ -3478,6 +3494,40 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		if (ui_layout.sep_y >= 0 && !ui_apx_portrait())
 			gfx_hline(0, ui_layout.sep_y, gfx_width(), ui_col.line);
 		draw_activity(v, s);
+	}
+	if (ui_apx_portrait() && s->ind_fm_banner && v->ch.mode == RADIO_MODE_FM &&
+	    s->banner.kind == UI_BANNER_NONE && (v->state == RS_TX || v->state == RS_RX)) {
+		// V3.2: RX/TX indicators > FM Banner ("Talking" red TX / "Receiving" green RX, works on Large text too)
+		const ui_layout_t *L = &ui_layout;
+		int w = gfx_width();
+		int bh = L->medium->h + 16;
+		int by = L->hint_y - bh - 8;
+		bool is_tx = v->state == RS_TX;
+		color_t bbg = is_tx ? ui_col.tx : ui_col.rx;
+		color_t bfg = ui_col.pill_fg;
+		const char *word = is_tx ? "Talking" : "Receiving";
+		gfx_fill(0, by, w, bh, bbg);
+		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, word)) / 2, by + (bh - L->medium->h) / 2,
+			word, bfg, bbg);
+	}
+	// V3.2: MDC1200 banners (SelCall & Call Alert = green/white, Emergency = orange/black)
+	if (ui_apx_portrait() && s->mdc_banner_kind != 0 &&
+	    (s->mdc_banner_until == 0 || (int32_t)(s->mdc_banner_until - s->now_ms) > 0)) {
+		const ui_layout_t *L = &ui_layout;
+		int w = gfx_width();
+		int bh = L->medium->h + L->small->h + 14;
+		int by = L->hint_y - bh - 8;
+		color_t bbg = s->mdc_banner_kind == 3 ? ui_col.warn : ui_col.rx;
+		color_t bfg = s->mdc_banner_kind == 3 ? ui_col.pill_dark_fg : ui_col.pill_fg;
+		const char *hdr = s->mdc_banner_kind == 1 ? "SelCall" :
+				  s->mdc_banner_kind == 2 ? "Call Alert" : "MDC Emergency";
+		static const char hx[] = "0123456789ABCDEF";
+		char idbuf[12] = { 'I', 'D', ' ',
+			hx[(s->mdc_banner_id >> 12) & 0xFu], hx[(s->mdc_banner_id >> 8) & 0xFu],
+			hx[(s->mdc_banner_id >> 4) & 0xFu], hx[s->mdc_banner_id & 0xFu], 0 };
+		gfx_fill(0, by, w, bh, bbg);
+		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, hdr)) / 2, by + 4, hdr, bfg, bbg);
+		gfx_text_bg(L->small, (w - gfx_text_width(L->small, idbuf)) / 2, by + 6 + L->medium->h, idbuf, bfg, bbg);
 	}
 	ui_draw_banner(s);
 	if (ui_apx_portrait()) {
@@ -4510,9 +4560,17 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
 	}
 	bool apx_large = ui_apx_portrait() && s->menu_large;
 	bool apx_quick = ui_apx_portrait() && !s->menu_large;
-	const font_t *tf = f;
-	int row_h = apx_large ? (f->h + 8) : L->row_h;
+	// V3.2: Large text menu uses bigger medium font (6 rows per page) and thicker 6 px scrollbar
+	const font_t *tf = apx_large ? L->medium : f;
+	int row_h = L->row_h;
+	if (apx_large) {
+		row_h = (y_end - y) / 6;
+		if (row_h < tf->h + 4)
+			row_h = tf->h + 4;
+	}
 	int rows = (y_end - y) / row_h;
+	if (apx_large && rows > 6)
+		rows = 6;
 	if (rows < 1)
 		rows = 1;
 	uint16_t top = l->top != NULL ? *l->top : 0;
@@ -4525,7 +4583,8 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
 	if (l->top != NULL)
 		*l->top = top;
 	bool has_sb = ui_apx_portrait() && l->count > rows;
-	int content_w = has_sb ? (w - 6) : w;
+	int sb_w = apx_large ? 6 : 3;
+	int content_w = has_sb ? (w - sb_w - 3) : w;
 	if (l->count == 0 && l->empty != NULL)
 		wrap_text(f, l->empty, y + 1, y_end, true, ui_col.dim);
 	int pad = (row_h - tf->h) / 2;
@@ -4595,8 +4654,9 @@ void ui_draw_list(const radio_view_t *v, const ui_state_t *s, const ui_list_t *l
 			thumb_h = track_h;
 		int max_top = l->count - rows;
 		int thumb_y = y + (max_top > 0 ? ((track_h - thumb_h) * top) / max_top : 0);
-		gfx_fill(w - 4, y, 3, track_h, ui_col.line);
-		gfx_fill(w - 4, thumb_y, 3, thumb_h, ui_col.focus);
+		int sb_x = w - sb_w - 1;
+		gfx_fill(sb_x, y, sb_w, track_h, ui_col.line);
+		gfx_fill(sb_x, thumb_y, sb_w, thumb_h, ui_col.focus);
 	} else {
 		if (top > 0)
 			gfx_fill(w - 3, y, 3, 2, ui_col.dim);

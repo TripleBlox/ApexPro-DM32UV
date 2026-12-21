@@ -121,6 +121,24 @@ void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm)
 	keep_amp_warm_on = keep_amp_warm ? 1u : 0u;
 }
 
+void ui_svc_apx_ind_load(bool *fm_banner, bool *icon_bar, bool *titles)
+{
+	uint8_t e0 = SETTINGS_FIELD(apx_ext[0]);
+	if (fm_banner) *fm_banner = (e0 & 0x20u) != 0;
+	if (icon_bar) *icon_bar = (e0 & 0x40u) != 0;
+	if (titles) *titles = (e0 & 0x80u) != 0;
+}
+
+void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bool titles)
+{
+	settings_t *st = settings_begin();
+	st->apx_ext[0] = (uint8_t)((st->apx_ext[0] & 0x1Fu) |
+				   (fm_banner ? 0x20u : 0u) |
+				   (icon_bar ? 0x40u : 0u) |
+				   (titles ? 0x80u : 0u));
+	settings_end(hal_millis());
+}
+
 uint32_t ui_svc_feat_storage(void)
 {
 	return UI_FEAT_SAVE_CHANNEL | UI_FEAT_FACTORY_RESET;

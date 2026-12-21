@@ -50,6 +50,13 @@ typedef enum {
 	SCR_DATETIME,			// V2.1f Settings > My Radio > Date and Time
 	SCR_IDIOT_SET,			// V2.5a Settings > Key lock > Idiot-proof settings
 	SCR_SET_PICK,			// V2.9b Large text drill-down option picker
+	SCR_RXTX_IND,			// V3.2 Settings > Display > RX/TX indicators
+	SCR_SIG_SET,			// V3.2 Settings > Signaling (MDC1200 & Quick Call II)
+	SCR_DISPATCH,			// V3.2 Tools > Dispatch console hub
+	SCR_DISP_MDC,			// V3.2 Tools > Dispatch > MDC1200 console
+	SCR_DISP_QCII,			// V3.2 Tools > Dispatch > QCII Pager console
+	SCR_DISP_QCII_EDIT,		// V3.2 Tools > Dispatch > QCII Preset Editor
+	SCR_DISP_LOG,			// V3.2 Tools > Dispatch > MDC/QCII log
 #if CONFIG_BACKLIGHT_TEST
 	SCR_BL_TEST,			// Settings > Advanced > Backlight tests
 #endif

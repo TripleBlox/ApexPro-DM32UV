@@ -16,6 +16,8 @@ void ui_svc_apx_load(uint8_t *flags0, int8_t *tz_offset, uint8_t *ip_flags);
 void ui_svc_apx_save(uint8_t flags0, int8_t tz_offset, uint8_t ip_flags);
 void ui_svc_apx_audio_load(uint8_t *max_vol_att, bool *keep_amp_warm);
 void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm);
+void ui_svc_apx_ind_load(bool *fm_banner, bool *icon_bar, bool *titles);
+void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bool titles);
 #include <stdbool.h>
 #include <stddef.h>
 #include "config.h"
@@ -593,5 +595,10 @@ bool ui_svc_key_offered(uint8_t id, int32_t value);
 // The key map in use, with Settings > Keys applied, has an A/B key on a press or a hold (without CONFIG_KEY_ASSIGN:
 // the board's key map, ui_has_action)
 bool ui_svc_ab_key(void);
+
+// V3.2 FM Signaling (MDC1200 & Quick Call II) dispatch TX hooks
+bool ui_svc_fm_sig_send_mdc(uint8_t op, uint8_t arg, uint16_t target_id);
+bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms, uint16_t gap_ms,
+			     uint16_t b_ms, uint16_t long_ms, uint8_t fmt);
 
 #endif

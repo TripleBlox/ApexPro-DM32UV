@@ -281,3 +281,41 @@ __attribute__((weak)) void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_
 	stub_apx_maxvol = max_vol_att;
 	stub_apx_warm = keep_amp_warm;
 }
+static bool stub_ind_fm, stub_ind_bar, stub_ind_tit;
+__attribute__((weak)) void ui_svc_apx_ind_load(bool *fm_banner, bool *icon_bar, bool *titles)
+{
+	if (fm_banner) *fm_banner = stub_ind_fm;
+	if (icon_bar) *icon_bar = stub_ind_bar;
+	if (titles) *titles = stub_ind_tit;
+}
+__attribute__((weak)) void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bool titles)
+{
+	stub_ind_fm = fm_banner;
+	stub_ind_bar = icon_bar;
+	stub_ind_tit = titles;
+}
+
+#include "radio/fm_sig.h"
+#include "hal_time.h"
+
+__attribute__((weak)) bool ui_svc_fm_sig_send_mdc(uint8_t op, uint8_t arg, uint16_t target_id)
+{
+	mdc_pkt_t pkt = { .op = op, .arg = arg, .id = target_id };
+	uint8_t bits[200];
+	if (fm_sig_mdc_encode_bits(&pkt, bits, sizeof bits) == 0)
+		return false;
+	uint32_t now = hal_millis();
+	fm_sig_log_add(FM_LOG_MDC_TX, op, arg, target_id, 0, now);
+	return true;
+}
+
+__attribute__((weak)) bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms,
+						   uint16_t gap_ms, uint16_t b_ms, uint16_t long_ms, uint8_t fmt)
+{
+	if (tone_a_dhz == 0)
+		return false;
+	fm_sig_qcii_tx_t tx;
+	fm_sig_qcii_tx_start(&tx, tone_a_dhz, tone_b_dhz, a_ms, gap_ms, b_ms, long_ms, fmt);
+	fm_sig_log_add(FM_LOG_QCII_TX, fmt, 0, tone_a_dhz, tone_b_dhz, hal_millis());
+	return tx.active;
+}
