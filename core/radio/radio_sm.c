@@ -787,10 +787,12 @@ static void led_signals(radio_sm_t *sm, bool *red, bool *green)
 #endif
 	bool batt_low = sm->view.battery == BATT_LOW || sm->view.battery == BATT_CRITICAL;
 	bool em_active = false;
+	bool em_silent_tx = false;
 #if CONFIG_DMR_EMERGENCY
 	{
 		dmr_emergency_alert_t ea;
-		em_active = dmr_emergency_in_progress() || dmr_emergency_alert(&ea);
+		em_silent_tx = dmr_emergency_in_progress() && dmr_emergency_silent();
+		em_active = (dmr_emergency_in_progress() && !dmr_emergency_silent()) || dmr_emergency_alert(&ea);
 	}
 #endif
 	bool rx_secure = false;
@@ -802,12 +804,18 @@ static void led_signals(radio_sm_t *sm, bool *red, bool *green)
 	}
 #endif
 	if (*red) {
-		// V2.7 TX: solid red, or blinking red at rate X (80 ms) on low battery
-		if (batt_low && sm->ptt) {
-			*red = ((now / 80u) & 1u) == 0;
-			timed = true;
+		if (em_silent_tx) {
+			// Silent emergency mode: suppress red TX LED completely
+			*red = false;
+			*green = false;
+		} else {
+			// V2.7 TX: solid red, or blinking red at rate X (80 ms) on low battery
+			if (batt_low && sm->ptt) {
+				*red = ((now / 80u) & 1u) == 0;
+				timed = true;
+			}
+			*green = false;
 		}
-		*green = false;
 	} else if (*green) {
 		// V2.7 RX (overrides emergency idle): private=blink green 1/2 X, secure=blink yellow 1/2 X, else solid yellow
 		if (rx_private) {

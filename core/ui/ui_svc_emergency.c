@@ -48,6 +48,9 @@ bool ui_svc_emergency_active(void)
 
 bool ui_svc_emergency_silent(void)
 {
+	radio_get_view(&ui_svc_view);
+	if (ui_svc_view.ch.mode == RADIO_MODE_FM && fm_sig_cfg()->mdc_emg_mode == MDC_EMG_SILENT)
+		return true;
 	return dmr_emergency_silent();
 }
 
