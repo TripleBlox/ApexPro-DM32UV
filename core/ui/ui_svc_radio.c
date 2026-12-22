@@ -650,11 +650,12 @@ void ui_svc_apply(uint8_t id, int32_t value)
 }
 
 // V3.4 Strong FM Signaling (MDC1200 & Quick Call II) dispatch TX & RX event bridge
+// Uses static ui_svc_view to keep ui_task stack lean.
 bool ui_svc_fm_sig_send_mdc(uint8_t op, uint8_t arg, uint16_t target_id)
 {
-	radio_view_t v;
-	radio_get_view(&v);
-	if (v.ch.mode != RADIO_MODE_FM || v.ch.rx_only || v.ch.tx_hz == 0 || fm_sig_cfg()->mdc_stunned)
+	radio_get_view(&ui_svc_view);
+	if (ui_svc_view.ch.mode != RADIO_MODE_FM || ui_svc_view.ch.rx_only || ui_svc_view.ch.tx_hz == 0 ||
+	    fm_sig_cfg()->mdc_stunned)
 		return false;
 	return radio_req_fm_sig_mdc(op, arg, target_id);
 }
@@ -662,9 +663,9 @@ bool ui_svc_fm_sig_send_mdc(uint8_t op, uint8_t arg, uint16_t target_id)
 bool ui_svc_fm_sig_send_qcii(uint16_t tone_a_dhz, uint16_t tone_b_dhz, uint16_t a_ms, uint16_t gap_ms,
 			     uint16_t b_ms, uint16_t long_ms, uint8_t fmt)
 {
-	radio_view_t v;
-	radio_get_view(&v);
-	if (v.ch.mode != RADIO_MODE_FM || v.ch.rx_only || v.ch.tx_hz == 0 || fm_sig_cfg()->mdc_stunned || tone_a_dhz == 0)
+	radio_get_view(&ui_svc_view);
+	if (ui_svc_view.ch.mode != RADIO_MODE_FM || ui_svc_view.ch.rx_only || ui_svc_view.ch.tx_hz == 0 ||
+	    fm_sig_cfg()->mdc_stunned || tone_a_dhz == 0)
 		return false;
 	return radio_req_fm_sig_qcii(tone_a_dhz, tone_b_dhz, a_ms, gap_ms, b_ms, long_ms, fmt);
 }

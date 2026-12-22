@@ -146,7 +146,7 @@ static uint16_t kv_le16(const uint8_t *p) { return (uint16_t)(p[0] | ((uint16_t)
 void ui_svc_apx_kv_load(void *ui_state_ptr)
 {
 	ui_state_t *s = (ui_state_t *)ui_state_ptr;
-	uint8_t buf[260];
+	static uint8_t buf[260];
 	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_UI, buf, 8) >= 5) {
 		uint8_t f = buf[0];
 		s->batt_icon_only = (f & 0x01u) != 0;
@@ -259,7 +259,7 @@ void ui_svc_apx_kv_save_sig(void)
 	kv_put_le16(&qcii[16], c->qcii_rx_grp_dhz);
 	codeplug_kv_set(CODEPLUG_KEY_APX_QCII, qcii, 18);
 
-	uint8_t pre[260];
+	static uint8_t pre[260];
 	memset(pre, 0, sizeof pre);
 	uint8_t n = fm_sig_qcii_preset_count();
 	const qcii_preset_t *ps = fm_sig_qcii_presets();

@@ -680,14 +680,18 @@ typedef struct {
 #if CONFIG_SYNTH_LOCK
 	uint8_t unlock_polls;	// status polls in a row whose lock disagrees with view.rx_unlocked
 #endif
-	// V3.4 FM Signaling (MDC1200 & Quick Call II) real FM TX/RX state
-	uint8_t fmsig_phase;		// 0=off, 1=PTT BOT wait, 2=PTT BOT send, 3=PTT EOT send, 4=Auto keyup, 5=Auto send
+	// V3.4/V3.5 FM Signaling (MDC1200 & Quick Call II) real FM TX/RX state
+	uint8_t fmsig_phase;		// FMSIG_* in radio_sm.c
 	bool fmsig_is_qcii;		// true while auto send is QCII (else MDC1200)
 	bool fmsig_rx_on;		// true while board.afsk->rx_start() is owned by FM signaling
 	uint32_t fmsig_ms;		// phase start timestamp
 	uint32_t fmsig_ack_due_ms;	// delayed Auto-ACK timestamp (0 = none)
+	uint16_t fmsig_qcii_hz_a;	// QCII hardware tone A Hz
+	uint16_t fmsig_qcii_hz_b;	// QCII hardware tone B Hz (0 = long tone)
+	uint16_t fmsig_qcii_a_ms;	// QCII tone A duration ms
+	uint16_t fmsig_qcii_gap_ms;	// QCII gap duration ms
+	uint16_t fmsig_qcii_b_ms;	// QCII tone B duration ms
 	fm_sig_mdc_tx_t fmsig_mdc_tx;
-	fm_sig_qcii_tx_t fmsig_qcii_tx;
 	fm_sig_mdc_rx_t fmsig_mdc_rx;
 	fm_sig_qcii_rx_t fmsig_qcii_rx;
 } radio_sm_t;

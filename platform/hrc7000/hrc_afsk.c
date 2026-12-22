@@ -153,11 +153,9 @@ static bool tx_start(const uint8_t *t, uint16_t n, uint16_t baud, uint16_t mark,
 	done = false;
 	pending = false;
 	drain = 0;
-	if (!irq_set) {
-		hrc_irq_register(IRQ_TIMER4, tick);
-		hrc_irq_enable(IRQ_TIMER4, true);
-		irq_set = true;
-	}
+	hrc_irq_register(IRQ_TIMER4, tick);
+	hrc_irq_enable(IRQ_TIMER4, true);
+	irq_set = true;
 	fill();
 	busy = true;
 	hrc_timer_periodic(TIMER_AFSK, TICK_US);
@@ -181,11 +179,9 @@ static bool tx_pcm_start(hal_afsk_pcm_fn gen, void *ctx, uint8_t level)
 	done = false;
 	pending = false;
 	drain = 0;
-	if (!irq_set) {
-		hrc_irq_register(IRQ_TIMER4, tick);
-		hrc_irq_enable(IRQ_TIMER4, true);
-		irq_set = true;
-	}
+	hrc_irq_register(IRQ_TIMER4, tick);
+	hrc_irq_enable(IRQ_TIMER4, true);
+	irq_set = true;
 	fill();
 	busy = true;
 	hrc_timer_periodic(TIMER_AFSK, TICK_US);

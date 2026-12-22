@@ -41,7 +41,10 @@ BOARD_NOT_WRITTEN += NET_USRP	# USRP's 8 kHz PCM both ways needs more than the h
 BOARD_UNSUPPORTED += SPEAKER_SELECT	# no speaker besides the one in the radio
 # Bench knobs, both on the classic RF section: DM32_DMR_AF_RX_GAIN (radio_dm32.c: the modem's AF receive gain, RF_MODE
 # bits 23:16, 0-255) and DM32_DMR_AF_LEVEL (the FD6818's AF level into the modem in DMR, 0x48 bits 3:0, 0-15; the
-# driver's FD6818_DMR_AF_LEVEL). A value out of range stops the build
+# driver's FD6818_DMR_AF_LEVEL). A value out of range stops the build.
+# V3.5: Restore V2.21's proven Set-up A DMR receive levels (FD6818 0x48=0xBBBF, HR_C7000 AF gain 0x26) for 10/10 DMR & Emergency RX.
+DM32_DMR_AF_RX_GAIN ?= 0x26
+DM32_DMR_AF_LEVEL ?= 15
 ifneq ($(DM32_DMR_AF_RX_GAIN),)
 MCU_DEFS += -DDM32_DMR_AF_RX_GAIN=$(DM32_DMR_AF_RX_GAIN)
 endif

@@ -23,9 +23,8 @@ uint32_t ui_svc_feat_ext(void)
 bool ui_svc_emergency(bool on)
 {
 	// V3.4: On FM channels with MDC Emergency enabled, transmit real MDC1200 Emergency burst over FM
-	radio_view_t v;
-	radio_get_view(&v);
-	if (v.ch.mode == RADIO_MODE_FM && fm_sig_cfg()->mdc_emg_mode != MDC_EMG_OFF) {
+	radio_get_view(&ui_svc_view);
+	if (ui_svc_view.ch.mode == RADIO_MODE_FM && fm_sig_cfg()->mdc_emg_mode != MDC_EMG_OFF) {
 		if (on)
 			return ui_svc_fm_sig_send_mdc(MDC_OP_EMG, 0x80u, fm_sig_cfg()->mdc_own_id);
 		return ui_svc_fm_sig_send_mdc(MDC_OP_EMG, 0x00u, fm_sig_cfg()->mdc_own_id);
