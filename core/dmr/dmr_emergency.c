@@ -257,9 +257,10 @@ void dmr_emergency_heard(uint8_t kind, uint32_t src, uint32_t dst, bool group, u
 		last_call_at = now_ms;
 	}
 	lock();
-	// The same radio's emergency again within DMR_EMERGENCY_REALERT_MS of the last (an alarm repeated, the call that
-	// follows it, the next over): no new alert, dismissed or not; its activity keeps the window open
-	bool same = alert.kind != DMR_EMERGENCY_ALERT_NONE && alert.src == src && (now_ms - alert.at_ms) < DMR_EMERGENCY_REALERT_MS;
+	// While an alert from this radio is still active, suppress repeats for DMR_EMERGENCY_REALERT_MS (30 s).
+	// Once dismissed, only suppress for 3 s so a fresh Emergency Alarm from the same radio alerts immediately.
+	uint32_t win_ms = alert.active ? DMR_EMERGENCY_REALERT_MS : 3000u;
+	bool same = alert.kind != DMR_EMERGENCY_ALERT_NONE && alert.src == src && (now_ms - alert.at_ms) < win_ms;
 	if (same) {
 		alert.at_ms = now_ms;
 		if (kind == DMR_EMERGENCY_ALERT_CALL) {

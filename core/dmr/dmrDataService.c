@@ -2655,17 +2655,21 @@ static void handleEmergencyAlarm(const uint8_t *csbk)
 {
 	uint32_t target = getId(&csbk[4]);
 	uint32_t source = getId(&csbk[7]);
-	bool group = (csbk[2] & 0x80) == 0;
 
 	if (((csbk[1] != DMR_FID_ETSI) && (csbk[1] != DMR_FID_MOTOROLA)) || (source == channel.ownId) || (source == 0))
 	{
 		return;// another manufacturer's opcode 0x27, or our own alarm repeated back
 	}
 	stats.emergencyAlarmsHeard++;
-	if (group ? !groupIsOurs(target) : (target != channel.ownId))
+	// V3.7: Accept if target matches our Talkgroup / RX Group List / All-Call OR our own Radio ID,
+	// regardless of csbk[2] bit 7 (MotoTRBO R7 sets bit 7 on group Emergency Alarm requests).
+	bool to_us = (target == channel.ownId);
+	bool to_group = groupIsOurs(target);
+	if (!to_us && !to_group)
 	{
 		return;
 	}
+	bool group = to_group && !to_us;
 	stats.emergencyAlarmsReceived++;
 	post(DMR_DATA_EV_EMERGENCY_ALARM, source);
 #if CONFIG_DMR_EMERGENCY

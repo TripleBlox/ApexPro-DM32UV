@@ -304,13 +304,38 @@ void ui_bands_text(char *out, size_t len, bool tx)
 	}
 }
 
-static uint8_t rssi_bars(int16_t dbm)
+static uint8_t rssi_bars(int16_t dbm, uint8_t max_bars)
 {
-	if (dbm >= -88) return 4;
-	if (dbm >= -98) return 3;
-	if (dbm >= -108) return 2;
-	if (dbm >= -118) return 1;
-	return 0;
+	uint8_t b = 0;
+	if (dbm >= -78) b = 5;
+	else if (dbm >= -90) b = 4;
+	else if (dbm >= -102) b = 3;
+	else if (dbm >= -112) b = 2;
+	else if (dbm >= -122) b = 1;
+	return b > max_bars ? max_bars : b;
+}
+
+// V3.7: Show RSSI bars only when squelch/receiver is actually open or locked onto a valid signal
+// (prevents local VHF/UHF RFI from lighting 4/5 bars while idle with closed squelch, e.g. MURS 5)
+static uint8_t view_signal_bars(const radio_view_t *v, uint8_t max_bars)
+{
+	bool active = (v->state == RS_RX) || v->monitor;
+#if CONFIG_DMR
+	if (v->ch.mode == RADIO_MODE_DMR && (v->dmr.state == RDMR_RX || v->dmr.state == RDMR_RX_OTHER))
+		active = true;
+#endif
+#if CONFIG_DMR_TRUNK
+	if (v->t3.on && v->t3.state != T3_HUNT)
+		active = true;
+#endif
+	if (!active)
+		return 0;
+	int16_t dbm = v->rssi_dbm;
+#if CONFIG_DMR
+	if (v->ch.mode == RADIO_MODE_DMR && v->dmr.rssi_dbm != 0)
+		dbm = v->dmr.rssi_dbm;
+#endif
+	return rssi_bars(dbm, max_bars);
 }
 
 // The mode word: AM where an FM channel or the VFO is received in AM (the air band); a channel of another kind
@@ -635,7 +660,7 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
 		if (st == RS_RX || st == RS_TX) {
 			draw_icon_rf_arrows(x + 2, iy, ih, st == RS_TX, rf_col);
 		} else {
-			gfx_icon_bars(x, iy, rf_slot, ih, 5, rssi_bars(v->rssi_dbm), sfg, ui_col.line);
+			gfx_icon_bars(x, iy, rf_slot, ih, 5, view_signal_bars(v, 5), sfg, ui_col.line);
 		}
 		x += rf_slot + 5;
 		// Direct / Talkaround |->| when simplex
@@ -743,7 +768,7 @@ static int draw_top_as(const radio_view_t *v, radio_state_t st, const ui_state_t
 			}
 			int sw = bh + 4;
 			rx -= sw + f->w / 2;
-			gfx_icon_bars(rx, ty + f->ascent - bh - 1, sw, bh + 1, 4, rssi_bars(v->rssi_dbm), sfg, filled ? ui_col.idle : ui_col.line);
+			gfx_icon_bars(rx, ty + f->ascent - bh - 1, sw, bh + 1, 4, view_signal_bars(v, 4), sfg, filled ? ui_col.idle : ui_col.line);
 		}
 #if CONFIG_GPS
 		if (s->gps != UI_GPS_NONE && (!apx_home || s->gps != UI_GPS_OFF)) {
