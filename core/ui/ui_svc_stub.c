@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <string.h>
 #include "ui_svc.h"
+#include "dmr/dmr_emergency.h"
 #include "ui_svc_aprs.h"
 #include "settings/settings.h"
 
@@ -206,6 +207,15 @@ WEAK bool ui_svc_gps_sat(uint8_t i, ui_gps_sat_t *out) { (void)i; (void)out; ret
 WEAK bool ui_svc_emergency(bool on) { (void)on; return false; }
 WEAK void ui_svc_emergency_dismiss(void) { }
 WEAK bool ui_svc_emergency_active(void) { return false; }
+WEAK bool ui_svc_emergency_silent(void) { return false; }
+#if CONFIG_DMR_EMERGENCY
+static dmr_emergency_settings_t stub_em_set = {
+	.mode = DMR_EMERGENCY_MODE_ALARM_CALL, .alarm_tries = DMR_EMERGENCY_TRIES_DEFAULT,
+	.hot_mic_s = DMR_EMERGENCY_HOT_MIC_DEFAULT_S, .rx_tone = true,
+};
+WEAK void dmr_emergency_get_settings(dmr_emergency_settings_t *out) { if (out) *out = stub_em_set; }
+WEAK void dmr_emergency_set_settings(const dmr_emergency_settings_t *in) { if (in) stub_em_set = *in; }
+#endif
 WEAK bool ui_svc_factory_reset(void) { return false; }
 WEAK bool ui_svc_codeplug_answer(uint8_t answer) { (void)answer; return false; }
 

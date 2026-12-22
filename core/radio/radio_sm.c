@@ -3159,6 +3159,10 @@ static bool data_can_send(const radio_sm_t *sm)
 
 static bool data_send(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
 {
+	// Hold off emergency CSBK TX BEFORE keying RF while the 4-tone emergency alert plays so tones 2->3 never gap
+	if (strcmp(dmrDataServiceTxStartingName(), "emergency") == 0 && beep_busy()) {
+		return false;
+	}
 	if (!sm->dmr_keyed) {
 		static const subtone_t none = { TONE_NONE, 0 };
 		const channel_t *ch = &sm->view.ch;
@@ -3172,11 +3176,6 @@ static bool data_send(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
 	data_tx.list = bursts;
 	data_tx.count = count;
 	data_tx.next = 0;
-	// Hold off emergency CSBK TX while the 4-tone emergency alert plays so tones 2->3 never gap
-	if (strcmp(dmrDataServiceTxStartingName(), "emergency") == 0 && beep_busy()) {
-		data_tx.list = NULL;
-		return false;
-	}
 	dmr_data_source_t src = { .next = data_next, .done = data_done, .ctx = sm,
 				  .count = (uint8_t)(count > 255 ? 255 : count), .tag = dmrDataServiceTxStartingName() };
 	if (!dmr_call_data_tx(&src)) {
@@ -3207,7 +3206,7 @@ static bool data_t3_start(radio_sm_t *sm, const dmrBurst_t *bursts, int count)
 	if (!dmr_emergency_in_progress())
 		em_burst_count = 0;
 	if (strcmp(dmrDataServiceTxStartingName(), "emergency") == 0) {
-		if (em_burst_count > 0) {
+		if (em_burst_count > 0 && !dmr_emergency_silent()) {
 			static const beep_seg_t em_repeat[] = { { 910, 500 } };
 			beep_play_custom(em_repeat, 1, beep_level_now(sm), beep_shared_now());
 		}
@@ -3519,6 +3518,7 @@ static void emergency_init(const settings_t *st)
 		es.dst_private = (st->em_flags & SETTINGS_EM_DST_PRIVATE) != 0;
 		es.etsi_fid = (st->em_flags & SETTINGS_EM_ETSI_FID) != 0;
 		es.rx_tone = (st->em_flags & SETTINGS_EM_NO_TONE) == 0;
+		es.silent = (st->em_flags & SETTINGS_EM_SILENT) != 0;
 		es.alarm_tries = st->em_alarm_tries;
 		es.hot_mic_s = st->em_hot_mic_s;
 	}
@@ -3538,7 +3538,7 @@ static void emergency_save(uint32_t now_ms)
 	st->em_mode = es.mode;
 	st->em_dst = es.dst;
 	st->em_flags = (uint8_t)((es.dst_private ? SETTINGS_EM_DST_PRIVATE : 0) | (es.etsi_fid ? SETTINGS_EM_ETSI_FID : 0) |
-				 (es.rx_tone ? 0 : SETTINGS_EM_NO_TONE));
+				 (es.rx_tone ? 0 : SETTINGS_EM_NO_TONE) | (es.silent ? SETTINGS_EM_SILENT : 0));
 	st->em_alarm_tries = es.alarm_tries;
 	st->em_hot_mic_s = es.hot_mic_s;
 	st->em_stored = 1;
@@ -3574,8 +3574,9 @@ static void emergency_tick(radio_sm_t *sm, uint32_t now_ms)
 		em_tx_active = true;
 		em_tx_tone_played = true;
 		em_tone_done_ms = 0;
-		// V2.10a: Start 4-tone emergency alert BEFORE dmr_emergency_tick() so CSBK TX holds off until !beep_busy()
-		beep(sm, BEEP_EMERGENCY);
+		// V2.10a / V3.6: Play 4-tone emergency alert only in Normal mode (Silent mode suppresses local TX tones)
+		if (!dmr_emergency_silent())
+			beep(sm, BEEP_EMERGENCY);
 	} else if (!in_em) {
 		em_tx_active = false;
 		em_tx_tone_played = false;
@@ -7217,6 +7218,8 @@ static bool fmsig_mdc_ptt_on(void)
 
 static bool fmsig_mdc_rx_on(void)
 {
+	if (fm_sig_console_open())
+		return true;
 	const fm_sig_cfg_t *c = fm_sig_cfg();
 	return c->mdc_rx_decode &&
 	       (c->fm_sig_mode == FM_SIG_MODE_MDC || c->fm_sig_mode == FM_SIG_MODE_BOTH);

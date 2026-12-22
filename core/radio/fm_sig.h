@@ -199,6 +199,8 @@ uint16_t fm_sig_mdc_bcd_to_dec(uint16_t bcd);
 const fm_sig_rx_state_t *fm_sig_rx_state(void);
 void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms);
 void fm_sig_rx_clear(void);
+void fm_sig_set_console_open(bool open);
+bool fm_sig_console_open(void);
 
 // Radio -> UI event mailbox
 void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra);
@@ -231,21 +233,28 @@ typedef struct {
 void fm_sig_mdc_tx_start(fm_sig_mdc_tx_t *tx, const mdc_pkt_t *pkt);
 size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_samples);
 
-// 8 kHz PCM MSK RX demodulator for MDC1200 (3-phase sliding 1200/1800 Hz quadrature correlator)
+// 8 kHz PCM MSK RX demodulator for MDC1200 (5-phase HPF + peak-normalized 1200/1800 Hz quadrature correlator)
+#define FM_SIG_MDC_PHASES 5u
+
 typedef struct {
 	uint64_t sync_sr;		// 40-bit shift register of tone decisions
 	uint8_t  state;			// 0=hunt sync, 1=collect 112 bits
+	uint8_t  inv;			// 1 if inverted symbol polarity sync matched
 	uint8_t  bit_idx;		// 0..111 collected payload bits
 	uint8_t  prev_bit;		// running differential XOR state
-	uint8_t  bits[112];		// differentially decoded payload bits
+	uint8_t  bits[14];		// differentially decoded 112 payload bits (packed LSB-first)
 	uint32_t frac;			// fractional sample accumulator (step 3, threshold 20 => 6.667 samples/bit)
 } fm_sig_mdc_rx_phase_t;
 
 typedef struct {
+	int32_t  hp_x[2];		// 2-stage 700 Hz high-pass filter state (strips DC + CTCSS)
+	int32_t  hp_y[2];
+	uint32_t peak12;		// per-tone envelope peak tracker (compensates FM RX de-emphasis)
+	uint32_t peak18;
 	int16_t  win[7];		// 7-sample sliding window (~1 bit @ 8 kHz)
 	uint8_t  win_pos;
 	uint8_t  win_fill;
-	fm_sig_mdc_rx_phase_t ph[3];	// 3 phases spaced by ~2.22 samples (1/3 bit)
+	fm_sig_mdc_rx_phase_t ph[FM_SIG_MDC_PHASES];	// 5 phases spaced by 1.33 samples (1/5 bit)
 	uint32_t last_rx_ms;		// duplicate suppression window
 	uint32_t last_sig;		// (op << 24) | (arg << 16) | id
 } fm_sig_mdc_rx_t;

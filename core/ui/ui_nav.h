@@ -51,6 +51,7 @@ typedef enum {
 	SCR_IDIOT_SET,			// V2.5a Settings > Key lock > Idiot-proof settings
 	SCR_SET_PICK,			// V2.9b Large text drill-down option picker
 	SCR_RXTX_IND,			// V3.2 Settings > Display > RX/TX indicators
+	SCR_SET_EMERGENCY,		// V3.6 Settings > Talk & Listen > Emergency
 	SCR_SIG_SET,			// V3.2 Settings > Signaling (MDC1200 & Quick Call II)
 	SCR_DISPATCH,			// V3.2 Tools > Dispatch console hub
 	SCR_DISP_MDC,			// V3.2 Tools > Dispatch > MDC1200 console

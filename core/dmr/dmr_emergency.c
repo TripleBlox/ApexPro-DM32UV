@@ -337,6 +337,13 @@ dmr_emergency_state_t dmr_emergency_state(void)
 	return (dmr_emergency_state_t)shown_state;
 }
 
+bool dmr_emergency_silent(void)
+{
+	dmr_emergency_settings_t s;
+	dmr_emergency_get_settings(&s);
+	return s.silent;
+}
+
 bool dmr_emergency_alert(dmr_emergency_alert_t *out)
 {
 	lock();

@@ -46,6 +46,11 @@ bool ui_svc_emergency_active(void)
 	return st == DMR_EMERGENCY_ALARM || st == DMR_EMERGENCY_HOT_MIC || st == DMR_EMERGENCY_ACTIVE;
 }
 
+bool ui_svc_emergency_silent(void)
+{
+	return dmr_emergency_silent();
+}
+
 void ui_svc_emergency_dismiss(void)
 {
 	dmr_emergency_dismiss();

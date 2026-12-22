@@ -60,6 +60,7 @@ typedef struct {
 	uint8_t hot_mic_s;	// 0 = no hot mic (the user keys the emergency call), up to DMR_EMERGENCY_HOT_MIC_MAX_S
 	bool etsi_fid;		// the alarm with FID 0x00, else Motorola's 0x10 (docs/spec/dmr-emergency.md 2)
 	bool rx_tone;		// sound the emergency tone for an alert heard
+	bool silent;		// silent emergency TX: no local tones, LED, or banner on the transmitting radio
 } dmr_emergency_settings_t;
 
 // The newest alert heard (the banner)
@@ -97,7 +98,7 @@ static inline void dmr_emergency_settings_default(dmr_emergency_settings_t *s)
 {
 	*s = (dmr_emergency_settings_t){ .mode = DMR_EMERGENCY_MODE_ALARM_CALL, .dst = 0, .dst_private = false,
 		.alarm_tries = DMR_EMERGENCY_TRIES_DEFAULT, .hot_mic_s = DMR_EMERGENCY_HOT_MIC_DEFAULT_S, .etsi_fid = false,
-		.rx_tone = true };
+		.rx_tone = true, .silent = false };
 }
 
 #if CONFIG_DMR_EMERGENCY
@@ -132,6 +133,7 @@ void dmr_emergency_cancel(void);
 // The user has seen the alert(s): the banner goes
 void dmr_emergency_dismiss(void);
 dmr_emergency_state_t dmr_emergency_state(void);
+bool dmr_emergency_silent(void);
 // A copy of the newest alert; false when none is active (out filled either way)
 bool dmr_emergency_alert(dmr_emergency_alert_t *out);
 // Bumped on every state change and alert
@@ -147,6 +149,7 @@ static inline bool dmr_emergency_start(void) { return false; }
 static inline void dmr_emergency_cancel(void) { }
 static inline void dmr_emergency_dismiss(void) { }
 static inline dmr_emergency_state_t dmr_emergency_state(void) { return DMR_EMERGENCY_IDLE; }
+static inline bool dmr_emergency_silent(void) { return false; }
 static inline bool dmr_emergency_alert(dmr_emergency_alert_t *out)
 { if (out) { *out = (dmr_emergency_alert_t){ 0 }; } return false; }
 static inline uint32_t dmr_emergency_serial(void) { return 0; }

@@ -478,6 +478,7 @@ static inline void settings_set_tones_off(settings_t *s, uint8_t off)
 #define SETTINGS_EM_DST_PRIVATE		0x01u
 #define SETTINGS_EM_ETSI_FID		0x02u
 #define SETTINGS_EM_NO_TONE		0x04u
+#define SETTINGS_EM_SILENT		0x08u
 
 // settings_t.aprs_flags / aprs_flags2
 #define SETTINGS_APRS_TX		0x01u	// automatic beacons

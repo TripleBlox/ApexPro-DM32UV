@@ -1318,7 +1318,7 @@ static void home_softkey_run(uint8_t idx, bool hold)
 			ui_toast(TR(WHY_EMERGENCY_NOT_IN_BUILD, "Emergency: not in this build"));
 		else if (!ui_svc_emergency(!on))
 			ui_toast(TR(EMERG_WHY_NEEDS_DMR_AND_ID, "Emergency needs a DMR channel and ID"));
-		else
+		else if (!ui_svc_emergency_silent())
 			ui_toast(!on ? TR(EMERG_TOAST_SENT, "EMERGENCY sent: hold again to cancel") :
 				TR(EMERG_TOAST_CANCELED, "Emergency canceled"));
 		break;
@@ -2469,7 +2469,7 @@ static bool emergency_key(const input_event_t *ev)
 		ui_toast(TR(WHY_EMERGENCY_NOT_IN_BUILD, "Emergency: not in this build"));
 	} else if (!ui_svc_emergency(!on)) {
 		ui_toast(TR(EMERG_WHY_NEEDS_DMR_AND_ID, "Emergency needs a DMR channel and ID"));
-	} else {
+	} else if (!ui_svc_emergency_silent()) {
 		ui_toast(!on ? TR(EMERG_TOAST_SENT, "EMERGENCY sent: hold again to cancel") :
 			TR(EMERG_TOAST_CANCELED, "Emergency canceled"));
 	}

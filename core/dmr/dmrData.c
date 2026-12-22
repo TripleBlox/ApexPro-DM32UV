@@ -408,6 +408,26 @@ int dmrDataBuildPreambles(bool group, uint32_t dst, uint32_t src, int count, int
 	return (count > 0) ? count : 0;
 }
 
+// CSBK preamble (ETSI TS 102 361-1 7.1.1.3): bit 7 = 0 (CSBK follows), bit 6 = G/I
+int dmrDataBuildCSBKPreambles(bool group, uint32_t dst, uint32_t src, int count, int follow, dmrBurst_t *out)
+{
+	uint8_t buf[10];
+
+	for (int i = 0; i < count; i++)
+	{
+		int cbf = count - 1 - i + follow;
+
+		buf[0] = 0x80 | DMR_CSBKO_PREAMBLE;// Last Block
+		buf[1] = 0x00;// FID
+		buf[2] = group ? 0x40 : 0x00;// CSBK follows (bit 7 = 0), G/I
+		buf[3] = (uint8_t)((cbf > 255) ? 255 : cbf);// CSBK blocks to follow
+		putId(&buf[4], dst);
+		putId(&buf[7], src);
+		dmrDataBuildCSBK(buf, out++);
+	}
+	return (count > 0) ? count : 0;
+}
+
 int dmrDataPacketBursts(int length, uint8_t blockType)
 {
 	int blockLen = dmrDataBlockLength(blockType);

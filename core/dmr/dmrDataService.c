@@ -1492,7 +1492,12 @@ static void emergencyTick(void)
 	uint8_t buf[10];
 
 	dmrDataBuildEmergencyAlarm(emg.dst, channel.ownId, emg.group, emg.fid, buf);
-	if (queueTx(dmrDataBuildCSBK(buf, txBursts), TXK_EMERGENCY))
+	// V3.6: Prefix 6 CSBK preambles (CSBK follows) + 2 back-to-back 0x27 Emergency Alarm bursts (~480 ms total)
+	// so MotoTRBO radios (e.g. R7) wake from battery save, acquire slot sync, and trigger "EA Received".
+	int n = dmrDataBuildCSBKPreambles(emg.group, emg.dst, channel.ownId, 6, 2, txBursts);
+	n += dmrDataBuildCSBK(buf, &txBursts[n]);
+	n += dmrDataBuildCSBK(buf, &txBursts[n]);
+	if (queueTx(n, TXK_EMERGENCY))
 	{
 		emg.waiting = true;
 		stats.emergencyAlarmsSent++;

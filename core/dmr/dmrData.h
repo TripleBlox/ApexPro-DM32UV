@@ -191,6 +191,7 @@ int dmrDataPacketBursts(int length, uint8_t blockType);
 // CSBK Blocks to Follow is the preambles after it plus `follow` (7.2.7: the count leaves out the CSBK itself). For
 // several packets in one transmission `follow` covers them all
 int dmrDataBuildPreambles(bool group, uint32_t dst, uint32_t src, int count, int follow, dmrBurst_t *out);
+int dmrDataBuildCSBKPreambles(bool group, uint32_t dst, uint32_t src, int count, int follow, dmrBurst_t *out);
 // IPv4 addresses (srcIp, dstIp) are uint32_t in host byte order everywhere in the DMR data code: 12.0.39.21 is
 // 0x0C002715. A packet's IP addresses are the Motorola CAI addresses of its DMR IDs (dmrDataIdAddress) unless a caller
 // gives others: the full header (SAP 4) carries any address, so the IP destination may be an off-net host while the

@@ -22,6 +22,7 @@
 #include "p25/p25_codeplug.h"
 #endif
 #include "dmr/dmrDataService.h"
+#include "dmr/dmr_emergency.h"
 #include "config.h"
 #include "hal_time.h"
 #include "radio/tones.h"
@@ -5829,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.5\n");
+	sb_str(&b, "DM32-APX V3.6\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -6868,7 +6869,7 @@ static const ui_scr_def_t tools_screen = {
 
 typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
 enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_DATETIME, SA_CRASH, SA_LANGUAGE, SA_MENU_LAYOUT,
-	SA_BATT_ICON, SA_RXTX_IND, SA_FM_SIG, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
+	SA_BATT_ICON, SA_RXTX_IND, SA_FM_SIG, SA_EMERGENCY, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
 	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE };	// signaling tone steps, by sig_event_t
 
 typedef struct {
@@ -7216,6 +7217,7 @@ static const set_item_t s_talk[] = {
 	ACTION(TR_NONE, "rx leveling agc automatic receive volume", SA_RX_LEVELING),
 	ACTION(TR_NONE, "max volume level indoor earpiece limit speaker", SA_MAX_VOLUME),
 	ACTION(TR_NONE, "keep amp warm speaker mic pop click", SA_AMP_WARM),
+	ACTION(TR_NONE, "emergency alarm silent hot mic retries", SA_EMERGENCY),
 	TOGGLE(TRN(SET_LABEL_MONITOR_BY_DEFAULT, "Monitor by default"), "digital monitor promiscuous hear all",
 		UI_SET_HEAR_ALL_DEFAULT),
 	TOGGLE(TRN(SET_LABEL_SHOW_TALKER_ALIAS, "Show talker alias"), NULL, UI_SET_ALIAS_SHOW),
@@ -7972,6 +7974,7 @@ static void group_item(uint16_t i, ui_item_t *it)
 		else if (s->id == SA_BATT_ICON) custom_lbl = "Battery Icon";
 		else if (s->id == SA_RXTX_IND) custom_lbl = "RX/TX indicators";
 		else if (s->id == SA_FM_SIG) custom_lbl = "MDC1200 & QCII";
+		else if (s->id == SA_EMERGENCY) custom_lbl = "Emergency";
 		else if (s->id == SA_RX_PROFILE) custom_lbl = "RX Profile";
 		else if (s->id == SA_RX_LEVELING) custom_lbl = "RX Leveling";
 		else if (s->id == SA_MAX_VOLUME) custom_lbl = "Max volume";
@@ -8123,6 +8126,9 @@ static void group_select(uint16_t i, bool hold)
 			break;
 		case SA_FM_SIG:
 			ui_push(SCR_SIG_SET, 0);
+			break;
+		case SA_EMERGENCY:
+			ui_push(SCR_SET_EMERGENCY, 0);
 			break;
 		case SA_RX_PROFILE: {
 			static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
@@ -9856,6 +9862,139 @@ static const ui_scr_def_t rxtx_ind_screen = {
 	.count = rxtx_ind_count, .item = rxtx_ind_item, .select = rxtx_ind_select,
 };
 
+// V3.6: Settings > Talk & Listen > Emergency (unified Motorola-style DMR + MDC1200 emergency settings)
+static uint8_t emg_saved_hot_s = 10u;
+
+static void set_emg_enter(void)
+{
+	dmr_emergency_settings_t es;
+	dmr_emergency_get_settings(&es);
+	if (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u)
+		emg_saved_hot_s = es.hot_mic_s;
+}
+static uint16_t set_emg_count(void) { return 5; }
+static void set_emg_item(uint16_t i, ui_item_t *it)
+{
+	dmr_emergency_settings_t es;
+	dmr_emergency_get_settings(&es);
+	sbuf_t b;
+	sb_init(&b, it->value, sizeof it->value);
+	switch (i) {
+	case 0:
+		str_copy(it->label, sizeof it->label, "Alarm mode");
+		sb_str(&b, es.silent ? "Silent" : "Normal");
+		break;
+	case 1:
+		str_copy(it->label, sizeof it->label, "TX type");
+		if (es.mode == DMR_EMERGENCY_MODE_ALARM)
+			sb_str(&b, "Alarm only");
+		else if (es.hot_mic_s > 0)
+			sb_str(&b, "Hot mic");
+		else
+			sb_str(&b, "Manual call");
+		break;
+	case 2:
+		str_copy(it->label, sizeof it->label, "Hot mic time");
+		sb_u32(&b, (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u) ? es.hot_mic_s : emg_saved_hot_s, 1);
+		sb_str(&b, " s");
+		break;
+	case 3:
+		str_copy(it->label, sizeof it->label, "Alarm retries");
+		sb_u32(&b, es.alarm_tries ? es.alarm_tries : 3u, 1);
+		break;
+	default:
+		str_copy(it->label, sizeof it->label, "RX alert tone");
+		sb_str(&b, es.rx_tone ? "On" : "Off");
+		break;
+	}
+	if (ui_st.menu_large) {
+		size_t n = strlen(it->label);
+		if (n + 2u < sizeof it->label) {
+			it->label[n] = ':'; it->label[n + 1u] = ' ';
+			str_copy(it->label + n + 2u, sizeof it->label - n - 2u, it->value);
+		}
+	}
+}
+static void set_emg_step(uint16_t i, int dir)
+{
+	dmr_emergency_settings_t es;
+	dmr_emergency_get_settings(&es);
+	switch (i) {
+	case 0:
+		es.silent = !es.silent;
+		if (fm_sig_cfg()->mdc_emg_mode != MDC_EMG_OFF) {
+			fm_sig_cfg()->mdc_emg_mode = es.silent ? MDC_EMG_SILENT : MDC_EMG_AUDIBLE;
+			ui_svc_apx_kv_save_sig();
+		}
+		break;
+	case 1: {
+		// Cycle: 0 = Hot mic, 1 = Manual call, 2 = Alarm only
+		int cur = (es.mode == DMR_EMERGENCY_MODE_ALARM) ? 2 : (es.hot_mic_s > 0 ? 0 : 1);
+		int nxt = (cur + (dir >= 0 ? 1 : 2)) % 3;
+		if (nxt == 0) {
+			es.mode = DMR_EMERGENCY_MODE_ALARM_CALL;
+			es.hot_mic_s = (emg_saved_hot_s >= 5u && emg_saved_hot_s <= 30u) ? emg_saved_hot_s : 10u;
+		} else if (nxt == 1) {
+			if (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u)
+				emg_saved_hot_s = es.hot_mic_s;
+			es.mode = DMR_EMERGENCY_MODE_ALARM_CALL;
+			es.hot_mic_s = 0u;
+		} else {
+			if (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u)
+				emg_saved_hot_s = es.hot_mic_s;
+			es.mode = DMR_EMERGENCY_MODE_ALARM;
+		}
+		break;
+	}
+	case 2: {
+		int v = (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u) ? (int)es.hot_mic_s : (int)emg_saved_hot_s;
+		v += (dir >= 0 ? 1 : -1);
+		if (v > 30) v = 5;
+		if (v < 5) v = 30;
+		emg_saved_hot_s = (uint8_t)v;
+		if (es.mode == DMR_EMERGENCY_MODE_ALARM_CALL && es.hot_mic_s > 0)
+			es.hot_mic_s = emg_saved_hot_s;
+		break;
+	}
+	case 3: {
+		int v = es.alarm_tries ? (int)es.alarm_tries : 3;
+		v += (dir >= 0 ? 1 : -1);
+		if (v > 5) v = 1;
+		if (v < 1) v = 5;
+		es.alarm_tries = (uint8_t)v;
+		break;
+	}
+	default:
+		es.rx_tone = !es.rx_tone;
+		break;
+	}
+	dmr_emergency_set_settings(&es);
+	ui_dirty();
+}
+static void set_emg_select(uint16_t i, bool lng)
+{
+	(void)lng;
+	set_emg_step(i, 1);
+}
+static bool set_emg_key(const input_event_t *ev)
+{
+	if (ev->gesture != GESTURE_PRESS && ev->gesture != GESTURE_REPEAT)
+		return false;
+	if (ev->action == ACT_NAV_LEFT || ev->action == ACT_NAV_RIGHT ||
+	    ev->action == ACT_QUICK || ev->action == ACT_CONTEXT) {
+		int dir = (ev->action == ACT_NAV_RIGHT || ev->action == ACT_CONTEXT) ? 1 : -1;
+		set_emg_step(ui_frame()->focus, dir);
+		return true;
+	}
+	return false;
+}
+static const char *set_emg_title(void) { return "Emergency"; }
+static const ui_scr_def_t set_emg_screen = {
+	.name = "set-emg", .flags = SF_LIST, .title = set_emg_title, .hint_fn = dt_hint_s,
+	.enter = set_emg_enter, .count = set_emg_count, .item = set_emg_item,
+	.select = set_emg_select, .key = set_emg_key,
+};
+
 // ======================= V3.3 Settings > MDC & QCII (full numeric-only keypad entry) =======================
 
 static void sb_mdc4(sbuf_t *b, uint16_t v)
@@ -10190,7 +10329,6 @@ static void disp_mdc_pick_item(uint16_t i, ui_item_t *it)
 		if (disp_id_editing) {
 			it->flags |= UI_ITEM_EDIT;
 			sb_str(&b, disp_id_buf);
-			sb_chr(&b, '|');
 		} else {
 			sb_mdc4(&b, disp_target_id);
 		}
@@ -10366,6 +10504,11 @@ static void disp_mdc_enter(void)
 	mdc_contacts_refresh();
 	disp_mdc_top = 0;
 	disp_mdc_status[0] = 0;
+	fm_sig_set_console_open(true);
+}
+static void disp_mdc_leave(void)
+{
+	fm_sig_set_console_open(false);
 }
 
 static void disp_mdc_draw(void)
@@ -10461,7 +10604,8 @@ static void disp_mdc_draw(void)
 }
 
 static const ui_scr_def_t disp_mdc_screen = {
-	.name = "disp_mdc", .flags = SF_FIELD, .enter = disp_mdc_enter, .key = disp_mdc_key, .draw = disp_mdc_draw,
+	.name = "disp_mdc", .flags = SF_FIELD, .enter = disp_mdc_enter, .leave = disp_mdc_leave,
+	.key = disp_mdc_key, .draw = disp_mdc_draw,
 };
 
 // --- QCII Pager Console (Presets indexed 1-9, key 0 permanently = "+ Add a preset", OK = TX, * = Edit) ---
@@ -10917,6 +11061,7 @@ const ui_scr_def_t *const ui_scr[SCR_COUNT] = {
 	[SCR_TOOLS] = &tools_screen, [SCR_SETTINGS] = &settings_screen, [SCR_GROUP] = &group_screen,
 	[SCR_SET_PICK] = &set_pick_screen,
 	[SCR_RXTX_IND] = &rxtx_ind_screen,
+	[SCR_SET_EMERGENCY] = &set_emg_screen,
 	[SCR_SIG_SET] = &sig_set_screen,
 	[SCR_DISPATCH] = &dispatch_screen,
 	[SCR_DISP_MDC] = &disp_mdc_screen,

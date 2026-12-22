@@ -10,6 +10,7 @@ static uint8_t g_log_n;
 static fm_sig_rx_state_t g_rx_state;
 static volatile fm_sig_ui_ev_t g_ui_ev;
 static volatile bool g_qcii_req_armed;
+static volatile bool g_console_open;
 static fm_sig_qcii_req_t g_qcii_req;
 static uint8_t g_preset_count = 2u;
 
@@ -108,6 +109,16 @@ void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms)
 void fm_sig_rx_clear(void)
 {
 	memset(&g_rx_state, 0, sizeof g_rx_state);
+}
+
+void fm_sig_set_console_open(bool open)
+{
+	g_console_open = open;
+}
+
+bool fm_sig_console_open(void)
+{
+	return g_console_open;
 }
 
 void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra)
@@ -384,10 +395,9 @@ static const int16_t k_s18[7] = {     0,  1011,   316,  -912,  -602,   724,   82
 void fm_sig_mdc_rx_reset(fm_sig_mdc_rx_t *rx)
 {
 	memset(rx, 0, sizeof *rx);
-	// Stagger the 3 bit-timing phases evenly across the 20-unit (6.67 sample) bit period
-	rx->ph[0].frac = 0u;
-	rx->ph[1].frac = 7u;
-	rx->ph[2].frac = 13u;
+	// Stagger the 5 bit-timing phases evenly across the 20-unit (6.67 sample) bit period
+	for (uint32_t p = 0; p < FM_SIG_MDC_PHASES; p++)
+		rx->ph[p].frac = p * 4u;
 }
 
 static uint8_t popcount40(uint64_t x)
@@ -395,27 +405,46 @@ static uint8_t popcount40(uint64_t x)
 	return (uint8_t)__builtin_popcountll(x & MDC_SYNC_MASK);
 }
 
+static uint32_t mdc_mag(int32_t i, int32_t q)
+{
+	uint32_t a = (uint32_t)(i < 0 ? -i : i), b = (uint32_t)(q < 0 ? -q : q);
+	uint32_t hi = a > b ? a : b, lo = a > b ? b : a;
+	uint32_t m = hi - (hi >> 3) + (lo >> 1);
+	return m > hi ? m : hi;
+}
+
 bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint32_t now_ms, mdc_pkt_t *pkt_out)
 {
 	if (rx == NULL || pcm == NULL || n == 0)
 		return false;
 	if (rx->ph[1].frac == 0u && rx->ph[2].frac == 0u) {
-		rx->ph[1].frac = 7u;
-		rx->ph[2].frac = 13u;
+		for (uint32_t p = 0; p < FM_SIG_MDC_PHASES; p++)
+			rx->ph[p].frac = p * 4u;
 	}
 
 	bool found = false;
 	for (size_t i = 0; i < n; i++) {
-		rx->win[rx->win_pos] = pcm[i];
+		// 2-stage 700 Hz high-pass filter (hp_a = 21130 in Q15 @ 8 kHz): strips DC offset & CTCSS
+		int32_t x = pcm[i];
+		for (int k = 0; k < 2; k++) {
+			int32_t y = (int32_t)(((int64_t)21130 * (rx->hp_y[k] + x - rx->hp_x[k])) >> 15);
+			rx->hp_x[k] = x;
+			rx->hp_y[k] = y;
+			x = y;
+		}
+		if (x > 32767) x = 32767;
+		else if (x < -32768) x = -32768;
+
+		rx->win[rx->win_pos] = (int16_t)x;
 		rx->win_pos = (uint8_t)((rx->win_pos + 1u) % 7u);
 		if (rx->win_fill < 7u) {
 			rx->win_fill++;
 			continue;
 		}
 
-		// Check if any of the 3 timing phases triggers on this sample
+		// Check if any of the 5 timing phases triggers on this sample
 		bool need_corr = false;
-		for (int p = 0; p < 3; p++) {
+		for (uint32_t p = 0; p < FM_SIG_MDC_PHASES; p++) {
 			rx->ph[p].frac += 3u;
 			if (rx->ph[p].frac >= 20u)
 				need_corr = true;
@@ -423,7 +452,7 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 		if (!need_corr)
 			continue;
 
-		// Compute 1200 Hz vs 1800 Hz quadrature energy on the 7-sample window
+		// Compute 1200 Hz vs 1800 Hz quadrature magnitudes on the 7-sample window
 		int32_t i12 = 0, q12 = 0, i18 = 0, q18 = 0;
 		uint8_t idx = rx->win_pos;	// oldest sample in window
 		for (int k = 0; k < 7; k++) {
@@ -436,11 +465,23 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 			if (idx >= 7u) idx = 0u;
 		}
 		i12 >>= 10; q12 >>= 10; i18 >>= 10; q18 >>= 10;
-		int64_t e12 = (int64_t)i12 * i12 + (int64_t)q12 * q12;
-		int64_t e18 = (int64_t)i18 * i18 + (int64_t)q18 * q18;
-		uint8_t sym = (e18 > e12) ? 1u : 0u;
+		uint32_t m12 = mdc_mag(i12, q12);
+		uint32_t m18 = mdc_mag(i18, q18);
 
-		for (int p = 0; p < 3; p++) {
+		// Per-tone peak tracking normalizes FM RX de-emphasis tilt (1800 Hz weaker than 1200 Hz)
+		rx->peak12 -= rx->peak12 >> 7;
+		if (m12 > rx->peak12) rx->peak12 = m12;
+		rx->peak18 -= rx->peak18 >> 7;
+		if (m18 > rx->peak18) rx->peak18 = m18;
+		uint32_t p12 = rx->peak12;
+		uint32_t p18 = rx->peak18;
+		if (p12 < p18 / 3u) p12 = p18 / 3u;
+		if (p18 < p12 / 3u) p18 = p12 / 3u;
+		if (p12 < 16u) p12 = 16u;
+		if (p18 < 16u) p18 = 16u;
+		uint8_t sym = ((uint64_t)m18 * p12 > (uint64_t)m12 * p18) ? 1u : 0u;
+
+		for (uint32_t p = 0; p < FM_SIG_MDC_PHASES; p++) {
 			fm_sig_mdc_rx_phase_t *ph = &rx->ph[p];
 			if (ph->frac < 20u)
 				continue;
@@ -448,23 +489,40 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 
 			if (ph->state == 0u) {
 				ph->sync_sr = ((ph->sync_sr << 1) | sym) & MDC_SYNC_MASK;
-				// Check both direct and bit-0-flipped sync (in case bit before sync was 1 instead of 0)
+				// Check both direct and inverted symbol polarity, plus bit-0 ambiguity
+				uint64_t inv_sync = (~MDC_SYNC_XOR) & MDC_SYNC_MASK;
 				uint8_t d0 = popcount40(ph->sync_sr ^ MDC_SYNC_XOR);
 				uint8_t d1 = popcount40(ph->sync_sr ^ (MDC_SYNC_XOR ^ (1ULL << 39)));
-				if (d0 <= 3u || d1 <= 3u) {
+				uint8_t i0 = popcount40(ph->sync_sr ^ inv_sync);
+				uint8_t i1 = popcount40(ph->sync_sr ^ (inv_sync ^ (1ULL << 39)));
+				if (d0 <= 4u || d1 <= 4u) {
 					ph->state    = 1u;
+					ph->inv      = 0u;
 					ph->bit_idx  = 0u;
 					ph->prev_bit = 1u;	// last bit of 0x6F (0110 1111) is 1
+					memset(ph->bits, 0, sizeof ph->bits);
+				} else if (i0 <= 4u || i1 <= 4u) {
+					ph->state    = 1u;
+					ph->inv      = 1u;
+					ph->bit_idx  = 0u;
+					ph->prev_bit = 1u;
+					memset(ph->bits, 0, sizeof ph->bits);
 				}
 			} else {
-				uint8_t bit = (uint8_t)(ph->prev_bit ^ sym);
+				uint8_t s = (uint8_t)(sym ^ ph->inv);
+				uint8_t bit = (uint8_t)(ph->prev_bit ^ s);
 				ph->prev_bit = bit;
-				ph->bits[ph->bit_idx++] = bit;
+				if (bit)
+					ph->bits[ph->bit_idx >> 3] |= (uint8_t)(1u << (ph->bit_idx & 7u));
+				ph->bit_idx++;
 				if (ph->bit_idx >= 112u) {
 					ph->state = 0u;
 					ph->sync_sr = 0u;
+					uint8_t unpacked[112];
+					for (int b = 0; b < 112; b++)
+						unpacked[b] = (ph->bits[b >> 3] >> (b & 7)) & 1u;
 					mdc_pkt_t pkt;
-					if (fm_sig_mdc_decode_bits(ph->bits, &pkt)) {
+					if (fm_sig_mdc_decode_bits(unpacked, &pkt)) {
 						uint32_t sig = ((uint32_t)pkt.op << 24) | ((uint32_t)pkt.arg << 16) | pkt.id;
 						if (sig != rx->last_sig || (uint32_t)(now_ms - rx->last_rx_ms) >= 250u) {
 							rx->last_sig   = sig;
@@ -473,7 +531,7 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 								*pkt_out = pkt;
 							found = true;
 							// Reset other phases so adjacent phases don't double-fire
-							for (int q = 0; q < 3; q++) {
+							for (uint32_t q = 0; q < FM_SIG_MDC_PHASES; q++) {
 								rx->ph[q].state = 0u;
 								rx->ph[q].sync_sr = 0u;
 							}

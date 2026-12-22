@@ -2772,7 +2772,7 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 			draw_talk(v, s->label_first);
 			draw_chips(v, s);
 		}
-		bool em_active = ui_svc_emergency_active();
+		bool em_active = ui_svc_emergency_active() && !ui_svc_emergency_silent();
 		int by = L->chips_y + L->small->h + 6;
 		if (v->state == RS_TX) {
 			if (em_active) {
@@ -3220,7 +3220,7 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 		}
 		break;
 	default:
-		if (ui_apx_portrait() && ui_svc_emergency_active()) {
+		if (ui_apx_portrait() && ui_svc_emergency_active() && !ui_svc_emergency_silent()) {
 			// Emergency TX active while idle: hide last caller and keep red-orange EMERGENCY banner up
 			int by = L->chips_y + L->small->h + 6, bh = 36;
 			gfx_fill(0, by, w, bh, ui_col.warn);
@@ -3391,7 +3391,7 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 		gfx_text_fit(cf, buf, w - 4, fit, sizeof fit);
 		gfx_text(cf, (w - gfx_text_width(cf, fit)) / 2, L->channel_y, fit, tx ? ui_col.tx : ui_col.fg);
 		draw_talk(v, s->label_first);
-		if (ui_svc_emergency_active() && v->state == RS_IDLE) {
+		if (ui_svc_emergency_active() && !ui_svc_emergency_silent() && v->state == RS_IDLE) {
 			int by = L->chips_y + L->small->h + 6, bh = 36;
 			gfx_fill(0, by, w, bh, ui_col.warn);
 			const char *ew = TR(EMERG_STATE_EMERGENCY, "EMERGENCY");
@@ -3460,7 +3460,7 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		if (!hide_bn)
 			ui_draw_banner(s);
 		if (ui_apx_portrait() && v->state == RS_RX && s->banner.kind == UI_BANNER_NONE &&
-		    !ui_svc_emergency_active() && !s->no_battery &&
+		    !(ui_svc_emergency_active() && !ui_svc_emergency_silent()) && !s->no_battery &&
 		    s->battery_pct <= (s->low_batt_pct ? s->low_batt_pct : 15) &&
 		    (((s->now_ms / 1000u) & 1u) == 0)) {
 			const ui_layout_t *L = &ui_layout;
