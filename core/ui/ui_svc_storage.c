@@ -233,6 +233,49 @@ static void kv_put_le16(uint8_t *p, uint16_t v)
 	p[1] = (uint8_t)(v >> 8);
 }
 
+void ui_svc_apx_kv_save_all(const void *ui_state_ptr)
+{
+	const ui_state_t *s = (const ui_state_t *)ui_state_ptr;
+	if (s == NULL)
+		return;
+	// Keep RFKV APX keys (0x0F01-0x0F03) in sync with settings_t so rebooting never reverts keypad edits
+	uint8_t ui[8] = { 0 };
+	ui[0] = (uint8_t)((s->batt_icon_only ? 0x01u : 0u) |
+			  (s->menu_large     ? 0x02u : 0u) |
+			  (s->dt_gps_fix     ? 0x04u : 0u) |
+			  (s->dt_12h         ? 0x08u : 0u) |
+			  (s->ind_fm_banner  ? 0x10u : 0u) |
+			  (s->ind_icon_bar   ? 0x20u : 0u) |
+			  (s->ind_titles     ? 0x40u : 0u) |
+			  (s->large_text     ? 0x80u : 0u));
+	ui[1] = (uint8_t)s->dt_tz_offset;
+	ui[2] = SETTINGS_FIELD(theme) & 3u;
+	ui[3] = SETTINGS_FIELD(brightness);
+	ui[4] = s->low_batt_pct <= 90u ? s->low_batt_pct : 0u;
+	codeplug_kv_set(CODEPLUG_KEY_APX_UI, ui, 8);
+
+	uint8_t aud[8] = { 0 };
+	aud[0] = s->rx_profile & 3u;
+	aud[1] = (uint8_t)((s->rx_leveling   ? 0x01u : 0u) |
+			   (s->keep_amp_warm ? 0x02u : 0u) |
+			   (SETTINGS_FIELD(beeps) ? 0x04u : 0u) |
+			   0x08u);
+	aud[2] = s->max_vol_att <= 9u ? s->max_vol_att : 0u;
+	aud[3] = SETTINGS_FIELD(mic_gain);
+	aud[4] = SETTINGS_FIELD(rs_beep_level);
+	codeplug_kv_set(CODEPLUG_KEY_APX_AUDIO, aud, 8);
+
+	uint8_t ip[8] = { 0 };
+	ip[0] = (uint8_t)((s->ip_lock_chan      ? 0x01u : 0u) |
+			  (s->ip_unlock_side    ? 0x02u : 0u) |
+			  (s->ip_unlock_menubar ? 0x04u : 0u) |
+			  (s->ip_unlock_p1p2    ? 0x08u : 0u) |
+			  (s->ip_lock_emerg     ? 0x10u : 0u));
+	if (s->idiot_pin[0] >= '0' && s->idiot_pin[0] <= '9')
+		memcpy(&ip[1], s->idiot_pin, 4);
+	codeplug_kv_set(CODEPLUG_KEY_APX_IDIOT, ip, 8);
+}
+
 void ui_svc_apx_kv_save_sig(void)
 {
 	const fm_sig_cfg_t *c = fm_sig_cfg();

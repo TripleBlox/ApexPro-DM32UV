@@ -18,6 +18,7 @@ void ui_svc_apx_audio_load(uint8_t *max_vol_att, bool *keep_amp_warm);
 void ui_svc_apx_audio_save(uint8_t max_vol_att, bool keep_amp_warm);
 void ui_svc_apx_ind_load(bool *fm_banner, bool *icon_bar, bool *titles);
 void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bool titles);
+void ui_svc_apx_kv_save_all(const void *ui_state_ptr);
 #include <stdbool.h>
 #include <stddef.h>
 #include "config.h"

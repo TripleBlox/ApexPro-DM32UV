@@ -5830,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.7\n");
+	sb_str(&b, "DM32-APX V3.8\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -8035,6 +8035,7 @@ static void set_store(const set_item_t *s, int32_t v)
 	if (ui_svc_setting_set(s->id, v)) {
 		ui_apply_setting(s->id, v);	// the ones the UI acts on itself
 		ui_svc_apply(s->id, v);		// and the ones other packages do
+		ui_svc_apx_kv_save_all(&ui_st);	// keep RFKV in sync across power-off
 	} else {
 		ui_toast(TR(TOAST_SAVE_FAILED, "Couldn't save: try again"));
 	}
@@ -8764,6 +8765,7 @@ static void set_pick_select(uint16_t i, bool hold)
 		else if (pick_ind == 1) ui_st.ind_icon_bar = on;
 		else ui_st.ind_titles = on;
 		ui_svc_apx_ind_save(ui_st.ind_fm_banner, ui_st.ind_icon_bar, ui_st.ind_titles);
+		ui_svc_apx_kv_save_all(&ui_st);
 		ui_toast("Saved");
 		ui_pop();
 		return;
@@ -9546,6 +9548,7 @@ static void apx_save_prefs(void)
 				(ui_st.ip_lock_emerg ? 0x10u : 0));
 	ui_svc_apx_save(f0, ui_st.dt_tz_offset, ipf);
 	ui_svc_apx_audio_save(ui_st.max_vol_att, ui_st.keep_amp_warm);
+	ui_svc_apx_kv_save_all(&ui_st);
 }
 
 // --- V2.1h: Settings > My Radio > Date and Time (live ticking + keypad/arrow <edit> with OK save / Back revert) ---
@@ -9855,6 +9858,7 @@ static void rxtx_ind_select(uint16_t i, bool lng)
 	else if (i == 1) ui_st.ind_icon_bar = !ui_st.ind_icon_bar;
 	else ui_st.ind_titles = !ui_st.ind_titles;
 	ui_svc_apx_ind_save(ui_st.ind_fm_banner, ui_st.ind_icon_bar, ui_st.ind_titles);
+	ui_svc_apx_kv_save_all(&ui_st);
 }
 static const char *rxtx_ind_title(void) { return "RX/TX indicators"; }
 static const ui_scr_def_t rxtx_ind_screen = {

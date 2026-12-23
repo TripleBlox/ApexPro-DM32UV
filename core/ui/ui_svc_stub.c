@@ -305,6 +305,10 @@ __attribute__((weak)) void ui_svc_apx_ind_save(bool fm_banner, bool icon_bar, bo
 	stub_ind_bar = icon_bar;
 	stub_ind_tit = titles;
 }
+__attribute__((weak)) void ui_svc_apx_kv_save_all(const void *ui_state_ptr)
+{
+	(void)ui_state_ptr;
+}
 
 #include "radio/fm_sig.h"
 #include "hal_time.h"
