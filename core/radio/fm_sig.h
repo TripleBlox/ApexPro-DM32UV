@@ -109,11 +109,16 @@ typedef struct {
 	// Radio-wide MDC1200 settings
 	uint16_t mdc_own_id;		// 1..9999 (default 1001; sent on-air as Motorola BCD 0x1001)
 	uint8_t  mdc_ptt_id;		// MDC_PTT_*
-	bool     mdc_rx_decode;		// decode incoming MDC1200
+	bool     mdc_rx_decode;		// decode incoming MDC1200 (PTT ID Decode)
 	bool     mdc_dos_mute;		// mute data burst on RX (Data Operated Squelch)
 	uint8_t  mdc_emg_mode;		// MDC_EMG_*
 	bool     mdc_respond;		// auto-ACK Radio Check / Call Alert
 	bool     mdc_stunned;		// true if remotely inhibited by Stun command
+	uint16_t mdc_pretime_ms;	// carrier key-up pre-time before MDC burst (0..1000 ms, default 250)
+	uint8_t  mdc_bitsync_bits;	// preamble bit-sync length (24..80 bits, default 40)
+	uint16_t mdc_ptt_pause_ms;	// hold-off pause after BOT PTT ID before voice opens (0..1000 ms, default 0)
+	uint8_t  mdc_auto_reset_s;	// auto-clear RX MDC ID/status after N s (0=Manual, 5..60, default 10)
+	bool     mdc_sidetone;		// local sidetone chirp when MDC burst completes (default true)
 
 	// Radio-wide Quick Call II settings
 	uint8_t  qcii_fmt;		// QCII_FMT_*
@@ -221,7 +226,7 @@ bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out);
 
 // 8 kHz PCM MSK TX generator for MDC1200
 typedef struct {
-	uint8_t  bits[200];
+	uint8_t  bits[240];
 	uint16_t bit_count;
 	uint16_t bit_idx;
 	uint32_t sample_in_bit;

@@ -7191,15 +7191,16 @@ static void fm_prekey_poll(radio_sm_t *sm, uint32_t now_ms)
 // ======================= V3.5 Real FM Signaling (MDC1200 & Quick Call II) =======================
 
 enum {
-	FMSIG_OFF          = 0,
-	FMSIG_PTT_BOT_WAIT = 1,	// waiting 250 ms Motorola pre-time after PTT key_tx
-	FMSIG_PTT_BOT_SEND = 2,	// sending BOT MDC1200 via board.afsk->tx_pcm_start
-	FMSIG_PTT_EOT_SEND = 3,	// sending EOT MDC1200 after PTT release, before roger/unkey
-	FMSIG_AUTO_KEYUP   = 4,	// waiting 250 ms carrier settle for autonomous MDC/QCII TX
-	FMSIG_AUTO_SEND    = 5,	// sending autonomous MDC1200 via board.afsk->tx_pcm_start
-	FMSIG_QCII_TONE_A  = 6,	// sending QCII Tone A (or Long Tone) via hardware board.radio->tx_tone
-	FMSIG_QCII_GAP     = 7,	// silent carrier gap between QCII Tone A and Tone B
-	FMSIG_QCII_TONE_B  = 8,	// sending QCII Tone B via hardware board.radio->tx_tone
+	FMSIG_OFF           = 0,
+	FMSIG_PTT_BOT_WAIT  = 1,	// waiting mdc_pretime_ms after PTT key_tx
+	FMSIG_PTT_BOT_SEND  = 2,	// sending BOT MDC1200 via board.afsk->tx_pcm_start
+	FMSIG_PTT_BOT_PAUSE = 3,	// holding mic muted for mdc_ptt_pause_ms after BOT burst
+	FMSIG_PTT_EOT_SEND  = 4,	// sending EOT MDC1200 after PTT release, before roger/unkey
+	FMSIG_AUTO_KEYUP    = 5,	// waiting carrier settle for autonomous MDC/QCII TX
+	FMSIG_AUTO_SEND     = 6,	// sending autonomous MDC1200 via board.afsk->tx_pcm_start
+	FMSIG_QCII_TONE_A   = 7,	// sending QCII Tone A (or Long Tone) via hardware board.radio->tx_tone
+	FMSIG_QCII_GAP      = 8,	// silent carrier gap between QCII Tone A and Tone B
+	FMSIG_QCII_TONE_B   = 9,	// sending QCII Tone B via hardware board.radio->tx_tone
 };
 
 // Static buffer off radio_task stack (keeps radio_task stack headroom > 1 KB)
@@ -7252,6 +7253,7 @@ static void fmsig_rx_stop(radio_sm_t *sm)
 static void fmsig_tx_cancel(radio_sm_t *sm)
 {
 	if (sm->fmsig_phase == FMSIG_PTT_BOT_SEND ||
+	    sm->fmsig_phase == FMSIG_PTT_BOT_PAUSE ||
 	    sm->fmsig_phase == FMSIG_PTT_EOT_SEND ||
 	    sm->fmsig_phase == FMSIG_AUTO_SEND) {
 		if (board.afsk != NULL && board.afsk->tx_stop != NULL)
@@ -7395,10 +7397,11 @@ static void fmsig_req_qcii(radio_sm_t *sm, uint32_t now_ms)
 
 static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 {
+	const fm_sig_cfg_t *c = fm_sig_cfg();
 	switch (sm->fmsig_phase) {
 	case FMSIG_PTT_BOT_WAIT:
-		// 250 ms Motorola MDC pre-time so receiving radios open squelch & CTCSS before sync arrives
-		if ((uint32_t)(now_ms - sm->fmsig_ms) < 250u)
+		// Configurable Motorola MDC TX pre-time so receiving radios open squelch & CTCSS before sync arrives
+		if ((uint32_t)(now_ms - sm->fmsig_ms) < (uint32_t)c->mdc_pretime_ms)
 			return;
 		if (board.afsk != NULL && board.afsk->tx_pcm_start != NULL &&
 		    board.afsk->tx_pcm_start(fmsig_mdc_pcm_cb, &sm->fmsig_mdc_tx, fmsig_tx_level(sm))) {
@@ -7410,7 +7413,17 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 		break;
 	case FMSIG_PTT_BOT_SEND:
 		if (board.afsk == NULL || !board.afsk->tx_busy() || (uint32_t)(now_ms - sm->fmsig_ms) > 1000u) {
-			fmsig_tx_cancel(sm);	// releases mic path cleanly so voice opens immediately
+			if (c->mdc_ptt_pause_ms > 0u) {
+				sm->fmsig_phase = FMSIG_PTT_BOT_PAUSE;
+				sm->fmsig_ms = now_ms;
+			} else {
+				fmsig_tx_cancel(sm);	// releases mic path cleanly so voice opens immediately
+			}
+		}
+		break;
+	case FMSIG_PTT_BOT_PAUSE:
+		if ((uint32_t)(now_ms - sm->fmsig_ms) >= (uint32_t)c->mdc_ptt_pause_ms) {
+			fmsig_tx_cancel(sm);	// releases mic path cleanly so voice opens after pause
 		}
 		break;
 	case FMSIG_PTT_EOT_SEND:
@@ -7424,11 +7437,18 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			}
 #endif
 			fm_unkey(sm, false, now_ms);
+#if CONFIG_BEEP
+			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
+				static const beep_seg_t mdc_ok[] = { { 1800, 35 } };
+				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
+			}
+#endif
 		}
 		break;
-	case FMSIG_AUTO_KEYUP:
-		// 250 ms carrier pre-time so receiving radios open squelch & CTCSS before tones begin
-		if ((uint32_t)(now_ms - sm->fmsig_ms) < 250u)
+	case FMSIG_AUTO_KEYUP: {
+		// Carrier pre-time so receiving radios open squelch & CTCSS before tones begin
+		uint32_t pre = sm->fmsig_is_qcii ? 250u : (uint32_t)c->mdc_pretime_ms;
+		if ((uint32_t)(now_ms - sm->fmsig_ms) < pre)
 			return;
 		if (sm->fmsig_is_qcii) {
 			if (board.radio->tx_tone != NULL && board.radio->tx_tone(sm->fmsig_qcii_hz_a)) {
@@ -7449,10 +7469,17 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			fm_unkey(sm, false, now_ms);
 		}
 		break;
+	}
 	case FMSIG_AUTO_SEND:
 		if (board.afsk == NULL || !board.afsk->tx_busy() || (uint32_t)(now_ms - sm->fmsig_ms) > 2000u) {
 			fmsig_tx_cancel(sm);
 			fm_unkey(sm, false, now_ms);
+#if CONFIG_BEEP
+			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
+				static const beep_seg_t mdc_ok[] = { { 1800, 35 } };
+				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
+			}
+#endif
 		}
 		break;
 	case FMSIG_QCII_TONE_A:

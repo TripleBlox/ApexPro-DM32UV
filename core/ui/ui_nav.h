@@ -52,7 +52,12 @@ typedef enum {
 	SCR_SET_PICK,			// V2.9b Large text drill-down option picker
 	SCR_RXTX_IND,			// V3.2 Settings > Display > RX/TX indicators
 	SCR_SET_EMERGENCY,		// V3.6 Settings > Talk & Listen > Emergency
-	SCR_SIG_SET,			// V3.2 Settings > Signaling (MDC1200 & Quick Call II)
+	SCR_SIG_MDC,			// V3.9 Settings > MDC1200 (sub-pages: General, Timing)
+	SCR_SIG_MDC_GEN,		// V3.9 Settings > MDC1200 > General
+	SCR_SIG_MDC_TIME,		// V3.9 Settings > MDC1200 > Timing
+	SCR_SIG_QCII,			// V3.9 Settings > Quick Call II (sub-pages: TX Timing, RX Pager)
+	SCR_SIG_QCII_TX,		// V3.9 Settings > Quick Call II > TX Timing
+	SCR_SIG_QCII_RX,		// V3.9 Settings > Quick Call II > RX Pager
 	SCR_DISPATCH,			// V3.2 Tools > Dispatch console hub
 	SCR_DISP_MDC,			// V3.2 Tools > Dispatch > MDC1200 console
 	SCR_DISP_MDC_PICK,		// V3.3 Tools > Dispatch > MDC Target Contact Picker

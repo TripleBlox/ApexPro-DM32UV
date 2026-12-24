@@ -2919,7 +2919,8 @@ void ui_app_key(const input_event_t *ev)
 			stack[sp].scr != SCR_DIAG && stack[sp].scr != SCR_HOME &&
 			stack[sp].scr != SCR_DISP_QCII && stack[sp].scr != SCR_DISP_MDC &&
 			stack[sp].scr != SCR_DISP_MDC_PICK && stack[sp].scr != SCR_DISP_QCII_EDIT &&
-			stack[sp].scr != SCR_SIG_SET && !typing &&
+			stack[sp].scr != SCR_SIG_MDC_GEN && stack[sp].scr != SCR_SIG_MDC_TIME &&
+			stack[sp].scr != SCR_SIG_QCII_TX && stack[sp].scr != SCR_SIG_QCII_RX && !typing &&
 			!ON_BL_TEST()) {	// * steps the rate in the backlight tests
 		ui_push(SCR_QUICK, 0);
 		return;

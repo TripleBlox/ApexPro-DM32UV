@@ -183,15 +183,25 @@ void ui_svc_apx_kv_load(void *ui_state_ptr)
 		}
 	}
 	fm_sig_cfg_t *c = fm_sig_cfg();
-	if (codeplug_kv_get(CODEPLUG_KEY_APX_MDC, buf, 8) >= 6) {
+	int mdc_n = codeplug_kv_get(CODEPLUG_KEY_APX_MDC, buf, 16);
+	if (mdc_n >= 6) {
 		uint16_t id = kv_le16(&buf[0]);
-		if (id >= 1u && id <= 0xFFFEu) c->mdc_own_id = id;
+		if (id >= 1u && id <= 9999u) c->mdc_own_id = id;
 		c->fm_sig_mode   = buf[2] & 3u;
 		c->mdc_ptt_id    = buf[3] & 3u;
 		c->mdc_rx_decode = (buf[4] & 0x01u) != 0;
 		c->mdc_dos_mute  = (buf[4] & 0x02u) != 0;
 		c->mdc_respond   = (buf[4] & 0x04u) != 0;
 		c->mdc_emg_mode  = buf[5] < 3u ? buf[5] : 0u;
+		if (mdc_n >= 14) {
+			c->mdc_sidetone     = (buf[4] & 0x08u) != 0;
+			uint16_t pre        = kv_le16(&buf[6]);
+			uint16_t pause      = kv_le16(&buf[8]);
+			c->mdc_pretime_ms   = pre <= 1000u ? pre : 250u;
+			c->mdc_ptt_pause_ms = pause <= 1000u ? pause : 0u;
+			c->mdc_bitsync_bits = (buf[10] >= 24u && buf[10] <= 80u) ? buf[10] : 40u;
+			c->mdc_auto_reset_s = buf[11] <= 60u ? buf[11] : 10u;
+		}
 	}
 	if (codeplug_kv_get(CODEPLUG_KEY_APX_QCII, buf, 18) >= 18) {
 		c->qcii_fmt        = buf[0] < 3u ? buf[0] : 0u;
@@ -279,15 +289,20 @@ void ui_svc_apx_kv_save_all(const void *ui_state_ptr)
 void ui_svc_apx_kv_save_sig(void)
 {
 	const fm_sig_cfg_t *c = fm_sig_cfg();
-	uint8_t mdc[8] = { 0 };
+	uint8_t mdc[16] = { 0 };
 	kv_put_le16(&mdc[0], c->mdc_own_id);
 	mdc[2] = c->fm_sig_mode & 3u;
 	mdc[3] = c->mdc_ptt_id & 3u;
 	mdc[4] = (uint8_t)((c->mdc_rx_decode ? 0x01u : 0u) |
 			   (c->mdc_dos_mute  ? 0x02u : 0u) |
-			   (c->mdc_respond   ? 0x04u : 0u));
+			   (c->mdc_respond   ? 0x04u : 0u) |
+			   (c->mdc_sidetone  ? 0x08u : 0u));
 	mdc[5] = c->mdc_emg_mode < 3u ? c->mdc_emg_mode : 0u;
-	codeplug_kv_set(CODEPLUG_KEY_APX_MDC, mdc, 8);
+	kv_put_le16(&mdc[6], c->mdc_pretime_ms);
+	kv_put_le16(&mdc[8], c->mdc_ptt_pause_ms);
+	mdc[10] = c->mdc_bitsync_bits;
+	mdc[11] = c->mdc_auto_reset_s;
+	codeplug_kv_set(CODEPLUG_KEY_APX_MDC, mdc, 16);
 
 	uint8_t qcii[18] = { 0 };
 	qcii[0] = c->qcii_fmt < 3u ? c->qcii_fmt : 0u;

@@ -4,7 +4,20 @@
 #include "radio/fm_sig.h"
 #include <string.h>
 
-static fm_sig_cfg_t g_cfg;
+static fm_sig_cfg_t g_cfg = {
+	.mdc_own_id       = 1001u,
+	.mdc_pretime_ms   = 250u,
+	.mdc_bitsync_bits = 40u,
+	.mdc_ptt_pause_ms = 0u,
+	.mdc_auto_reset_s = 10u,
+	.mdc_sidetone     = true,
+	.qcii_a_ms        = 1000u,
+	.qcii_b_ms        = 3000u,
+	.qcii_long_ms     = 4000u,
+	.qcii_rx_a_dhz    = 6009u,
+	.qcii_rx_b_dhz    = 9281u,
+	.qcii_rx_grp_dhz  = 10069u,
+};
 static fm_sig_log_t g_log[FM_SIG_LOG_MAX];
 static uint8_t g_log_n;
 static fm_sig_rx_state_t g_rx_state;
@@ -31,6 +44,14 @@ void fm_sig_init(void)
 {
 	if (g_cfg.mdc_own_id == 0 || g_cfg.mdc_own_id > 9999u)
 		g_cfg.mdc_own_id = 1001u;
+	if (g_cfg.mdc_pretime_ms > 1000u)
+		g_cfg.mdc_pretime_ms = 250u;
+	if (g_cfg.mdc_bitsync_bits < 24u || g_cfg.mdc_bitsync_bits > 80u)
+		g_cfg.mdc_bitsync_bits = 40u;
+	if (g_cfg.mdc_ptt_pause_ms > 1000u)
+		g_cfg.mdc_ptt_pause_ms = 0u;
+	if (g_cfg.mdc_auto_reset_s > 60u)
+		g_cfg.mdc_auto_reset_s = 10u;
 	if (g_cfg.qcii_a_ms == 0)
 		g_cfg.qcii_a_ms = 1000u;
 	if (g_cfg.qcii_b_ms == 0)
@@ -207,16 +228,21 @@ uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len)
 	return (uint16_t)(crc ^ 0xFFFFu);
 }
 
-// ======================= MDC1200 FEC + 16x7 Interleaver + XOR Precoding =======================
-// Standard public MDC1200 frame:
-//   40-bit alternating preamble (0,1,0,1... -> continuous 1800 Hz after XOR precoding)
+// ======================= MDC1200 FEC + 7x16 Interleaver + XOR Precoding =======================
+// Standard public MDC1200 frame (Motorola US4635299):
+//   Configurable bit-sync preamble (default 40 bits of 0 -> continuous 1200 Hz after XOR precoding)
 //   + 40-bit sync word (0x07 0x09 0x2A 0x44 0x6F MSB-first -> 0x048DBF6658 after XOR precoding)
 //   + 112-bit FEC payload (56 raw bits: [op, arg, id_hi, id_lo, crc_lo, crc_hi, 0x00])
-//   Rate-1/2 systematic + parity FEC, interleaved 16 cols x 7 rows, XOR-precoded into 192 MSK symbols.
+//   Rate-1/2 systematic + parity FEC (csr[0]^csr[2]^csr[5]^csr[6], mask 0x65),
+//   interleaved on_air[row * 16 + col] = coded[col * 7 + row], XOR-precoded into MSK symbols.
 
 size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits)
 {
-	if (max_bits < 192u)
+	uint8_t bs = g_cfg.mdc_bitsync_bits;
+	if (bs < 24u || bs > 80u)
+		bs = 40u;
+	size_t total = (size_t)bs + 40u + 112u;
+	if (max_bits < total)
 		return 0;
 	uint16_t wire_id = fm_sig_mdc_dec_to_bcd(pkt->id);
 	uint8_t raw[7];
@@ -230,29 +256,30 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 	raw[6] = 0x00u;
 
 	// Rate-1/2 systematic + parity FEC (56 data bits -> 112 coded bits)
+	// Standard MDC1200 7-bit shift register parity: csr[0] ^ csr[2] ^ csr[5] ^ csr[6] (mask 0x65)
 	uint8_t coded[112];
 	uint8_t sr = 0;
 	for (int i = 0; i < 56; i++) {
 		uint8_t bit = (raw[i / 8] >> (i & 7)) & 1u;
-		sr = (uint8_t)(((sr << 1) | bit) & 0xFFu);
-		uint8_t p = (uint8_t)(__builtin_parity(sr & 0xE3u));
+		sr = (uint8_t)(((sr << 1) | bit) & 0x7Fu);
+		uint8_t p = (uint8_t)(__builtin_parity(sr & 0x65u));
 		coded[i]      = bit;
 		coded[56 + i] = p;
 	}
 
-	uint8_t data_bits[192];
+	uint8_t data_bits[240];
 	size_t out = 0;
-	// 40-bit alternating preamble ending in 0 so first sync bit XORs with 0
-	for (int i = 0; i < 40; i++)
-		data_bits[out++] = (uint8_t)((i + 1) & 1);
+	// Bit-sync preamble of 0s (continuous 1200 Hz after XOR precoding; ends in 0 so sync XORs to 0x048DBF6658)
+	for (uint8_t i = 0; i < bs; i++)
+		data_bits[out++] = 0u;
 	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
 		data_bits[out++] = (sync[i / 8] >> (7 - (i & 7))) & 1u;
-	// 16x7 interleaver (112 bits)
-	for (int col = 0; col < 16; col++) {
-		for (int row = 0; row < 7; row++) {
-			data_bits[out++] = coded[row * 16 + col];
+	// Standard MDC1200 interleaver: on_air[row * 16 + col] = coded[col * 7 + row]
+	for (int row = 0; row < 7; row++) {
+		for (int col = 0; col < 16; col++) {
+			data_bits[out++] = coded[col * 7 + row];
 		}
 	}
 
@@ -282,15 +309,8 @@ static bool mdc_check_raw(const uint8_t coded[112], mdc_pkt_t *pkt_out)
 	return true;
 }
 
-bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
+static bool mdc_decode_coded(uint8_t coded[112], mdc_pkt_t *pkt_out)
 {
-	uint8_t coded[112];
-	size_t idx = 0;
-	for (int col = 0; col < 16; col++) {
-		for (int row = 0; row < 7; row++) {
-			coded[row * 16 + col] = bits_112[idx++] & 1u;
-		}
-	}
 	if (mdc_check_raw(coded, pkt_out))
 		return true;
 
@@ -298,12 +318,12 @@ bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
 	for (int flip = 0; flip < 48; flip++) {
 		coded[flip] ^= 1u;
 		if (mdc_check_raw(coded, pkt_out)) {
-			// Verify parity consistency to prevent false CRC collision
+			// Verify parity consistency (csr[0]^csr[2]^csr[5]^csr[6], mask 0x65)
 			uint8_t sr = 0;
 			int bad_p = 0;
 			for (int i = 0; i < 56; i++) {
-				sr = (uint8_t)(((sr << 1) | coded[i]) & 0xFFu);
-				if ((uint8_t)__builtin_parity(sr & 0xE3u) != coded[56 + i])
+				sr = (uint8_t)(((sr << 1) | coded[i]) & 0x7Fu);
+				if ((uint8_t)__builtin_parity(sr & 0x65u) != coded[56 + i])
 					bad_p++;
 			}
 			if (bad_p <= 4)
@@ -312,6 +332,23 @@ bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
 		coded[flip] ^= 1u;
 	}
 	return false;
+}
+
+bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
+{
+	uint8_t coded[112];
+	// Standard MDC1200 deinterleaver: coded[col * 7 + row] = on_air[row * 16 + col]
+	for (int col = 0; col < 16; col++) {
+		for (int row = 0; row < 7; row++) {
+			coded[col * 7 + row] = bits_112[row * 16 + col] & 1u;
+		}
+	}
+	if (mdc_decode_coded(coded, pkt_out))
+		return true;
+	// Fallback: try bit-inverted payload in case sync started from inverted XOR polarity
+	for (int i = 0; i < 112; i++)
+		coded[i] ^= 1u;
+	return mdc_decode_coded(coded, pkt_out);
 }
 
 // ======================= Interpolated 64-entry Quarter-Wave Sine LUT (15-bit) =======================
