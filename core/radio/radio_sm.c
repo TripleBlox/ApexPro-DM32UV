@@ -7208,9 +7208,8 @@ static int16_t fmsig_rx_buf[256];
 
 static uint8_t fmsig_tx_level(const radio_sm_t *sm)
 {
-	// With -3.5 dB TX de-emphasis on 1800 Hz in fm_sig_mdc_tx_samples(), 54 (25 kHz) / 36 (12.5 kHz)
-	// delivers flat ~3.0 kHz (Wide) / ~1.9 kHz (Narrow) deviation on both 1200 Hz and 1800 Hz.
-	return sm->view.ch.bw == RADIO_BW_25K ? 54u : 36u;
+	// Equal-amplitude coherent MSK: 50 (25 kHz Wide, ~3.2 kHz peak) / 36 (12.5 kHz Narrow, ~2.2 kHz peak)
+	return sm->view.ch.bw == RADIO_BW_25K ? 50u : 36u;
 }
 
 static size_t fmsig_mdc_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)

@@ -51,7 +51,7 @@ void fm_sig_init(void)
 	if (g_cfg.mdc_pretime_ms > 1000u)
 		g_cfg.mdc_pretime_ms = 250u;
 	if (g_cfg.mdc_bitsync_bits < 24u || g_cfg.mdc_bitsync_bits > 80u)
-		g_cfg.mdc_bitsync_bits = 40u;
+		g_cfg.mdc_bitsync_bits = 56u;
 	if (g_cfg.mdc_ptt_pause_ms > 1000u)
 		g_cfg.mdc_ptt_pause_ms = 0u;
 	if (g_cfg.mdc_auto_reset_s > 60u)
@@ -290,12 +290,12 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 
 	uint8_t data_bits[360];
 	size_t out = 0;
-	// Standard Motorola MDC1200 bit-sync leader per gophertrunk.org / kd8tnv.com:
-	// Alternating 1,0,1,0... (0xAA bytes) pre-XOR -> continuous 1800 Hz MSK on air, ending cleanly with prev=0
-	// so 0x07092A446F XORs to exact 0x048DBF6658.
+	// Standard Motorola MDC1200 bit-sync leader matching Kaufman mdc_encode.c (7 x 0x55 = 56 bits):
+	// Alternating 0,1,0,1... (0x55 bytes) pre-XOR -> continuous 1800 Hz MSK on air, ending on bit=1
+	// so 0x07092A446F XORs to exact 0x848DBF6658 (first sync bit = 1800 Hz, matching Motorola/mdc_encode.c).
 	for (uint8_t i = 0; i < bs; i++)
-		data_bits[out++] = (uint8_t)((i & 1u) ^ 1u);
-	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F -> 0x048DBF6658 after XOR)
+		data_bits[out++] = (uint8_t)(i & 1u);
+	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F -> 0x848DBF6658 after XOR from prev=1)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
 		data_bits[out++] = (sync[i / 8] >> (7 - (i & 7))) & 1u;
@@ -308,8 +308,8 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 		out += 112u;
 	}
 
-	// Differential XOR precoding: symbol 1 = bit changed, symbol 0 = bit unchanged
-	uint8_t prev = 0;
+	// Differential XOR precoding (starting from prev=1 so bit 0 of 0x55 -> 0^1 = 1 = 1800 Hz)
+	uint8_t prev = 1;
 	for (size_t i = 0; i < out; i++) {
 		bits_out[i] = (uint8_t)(data_bits[i] ^ prev);
 		prev = data_bits[i];
@@ -447,16 +447,12 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	//   1800 Hz (sym 1): 1.5 cycle/bit -> rem * (1.5 * 2^32 / 20) = rem * 322122547u, boundary ^= 180 deg
 	// Eliminates the +/-144 deg quantized-step phase drift that broke coherent Motorola/stock MSK receivers.
 	uint8_t inv = g_mdc_tx_inv & 1u;
-	// Compensate for FM TX +6 dB/octave pre-emphasis: 1800 Hz is 1.5x (+3.5 dB) higher than 1200 Hz,
-	// so scale 1800 Hz to 2/3 amplitude so both MSK tones arrive at equal deviation at the receiver.
-	int32_t amp12 = amp;
-	int32_t amp18 = (amp * 2) / 3;
+	// Equal amplitude on both 1200 Hz and 1800 Hz (matches Motorola / Kaufman mdc_encode.c)
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
 		bool is18 = ((tx->bits[tx->bit_idx] ^ inv) != 0u);
 		uint32_t p = tx->phase_acc + tx->sample_in_bit * (is18 ? 322122547u : 214748365u);
-		int32_t a = is18 ? amp18 : amp12;
-		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(p) * a) >> 15);
+		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(p) * amp) >> 15);
 		tx->sample_in_bit += 3u;
 		if (tx->sample_in_bit >= 20u) {
 			tx->sample_in_bit -= 20u;
