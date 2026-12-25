@@ -25,6 +25,9 @@ static volatile fm_sig_ui_ev_t g_ui_ev;
 static volatile bool g_qcii_req_armed;
 static volatile bool g_console_open;
 static volatile uint8_t g_mdc_tx_inv;	// auto-locks to RX polarity (0: 0=1200/1=1800, 1: 0=1800/1=1200)
+static volatile uint8_t g_mdc_last_inv;
+static volatile uint8_t g_mdc_last_flip;
+static volatile uint8_t g_mdc_last_fec;
 static fm_sig_qcii_req_t g_qcii_req;
 static uint8_t g_preset_count = 2u;
 
@@ -120,11 +123,14 @@ const fm_sig_rx_state_t *fm_sig_rx_state(void) { return &g_rx_state; }
 
 void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms)
 {
-	g_rx_state.valid = true;
-	g_rx_state.op    = op;
-	g_rx_state.arg   = arg;
-	g_rx_state.id    = id;
-	g_rx_state.ms    = now_ms;
+	g_rx_state.valid      = true;
+	g_rx_state.op         = op;
+	g_rx_state.arg        = arg;
+	g_rx_state.id         = id;
+	g_rx_state.rx_inv     = g_mdc_last_inv;
+	g_rx_state.rx_flip    = g_mdc_last_flip;
+	g_rx_state.rx_bad_fec = g_mdc_last_fec;
+	g_rx_state.ms         = now_ms;
 	fm_sig_log_add(FM_LOG_MDC_RX, op, arg, id, 0, now_ms);
 }
 
@@ -284,11 +290,11 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 
 	uint8_t data_bits[360];
 	size_t out = 0;
-	// Alternating 1200/1800 Hz bit-sync preamble: pre-XOR 0,1,1,0 -> on-air 0,1,0,1 every bit
-	// Gives Motorola R7 & stock DM32 hardware PLLs clock-recovery transitions on every bit and ends with prev=0
-	static const uint8_t bsync_pat[4] = { 0u, 1u, 1u, 0u };
+	// Standard Motorola MDC1200 bit-sync leader per gophertrunk.org / kd8tnv.com:
+	// Alternating 1,0,1,0... (0xAA bytes) pre-XOR -> continuous 1800 Hz MSK on air, ending cleanly with prev=0
+	// so 0x07092A446F XORs to exact 0x048DBF6658.
 	for (uint8_t i = 0; i < bs; i++)
-		data_bits[out++] = bsync_pat[i & 3u];
+		data_bits[out++] = (uint8_t)((i & 1u) ^ 1u);
 	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F -> 0x048DBF6658 after XOR)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
@@ -353,6 +359,17 @@ static bool mdc_decode_coded(uint8_t coded[112], mdc_pkt_t *pkt_out)
 	return false;
 }
 
+static uint8_t mdc_count_bad_fec(const uint8_t coded[112])
+{
+	uint8_t sr = 0, bad = 0;
+	for (int i = 0; i < 56; i++) {
+		sr = (uint8_t)(((sr << 1) | coded[i]) & 0x7Fu);
+		if ((uint8_t)__builtin_parity(sr & 0x65u) != coded[56 + i])
+			bad++;
+	}
+	return bad;
+}
+
 bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
 {
 	uint8_t coded[112];
@@ -362,12 +379,20 @@ bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out)
 			coded[col * 7 + row] = bits_112[row * 16 + col] & 1u;
 		}
 	}
-	if (mdc_decode_coded(coded, pkt_out))
+	if (mdc_decode_coded(coded, pkt_out)) {
+		g_mdc_last_flip = 0u;
+		g_mdc_last_fec  = mdc_count_bad_fec(coded);
 		return true;
+	}
 	// Fallback: try bit-inverted payload in case sync started from inverted XOR polarity
 	for (int i = 0; i < 112; i++)
 		coded[i] ^= 1u;
-	return mdc_decode_coded(coded, pkt_out);
+	if (mdc_decode_coded(coded, pkt_out)) {
+		g_mdc_last_flip = 1u;
+		g_mdc_last_fec  = mdc_count_bad_fec(coded);
+		return true;
+	}
+	return false;
 }
 
 // ======================= Interpolated 64-entry Quarter-Wave Sine LUT (15-bit) =======================
@@ -581,7 +606,8 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 					memset(&pkt, 0, sizeof pkt);
 					if (ph->state == 1u) {
 						if (fm_sig_mdc_decode_bits(unpacked, &pkt)) {
-							g_mdc_tx_inv = ph->inv;	// auto-lock TX polarity to real peer radio
+							g_mdc_tx_inv   = ph->inv;	// auto-lock TX polarity to real peer radio
+							g_mdc_last_inv = ph->inv;
 							if (pkt.op == MDC_OP_CALL_ALERT) {
 								// Double-packet command (Call Alert / SelCall): collect Block 2
 								ph->blk1    = pkt;

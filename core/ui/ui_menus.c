@@ -5830,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.14\n");
+	sb_str(&b, "DM32-APX V3.15\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -10805,8 +10805,13 @@ static void disp_mdc_draw(void)
 		if (rx_nm != NULL) { sb_str(&b1, rx_nm); sb_chr(&b1, ' '); }
 		sb_mdc4(&b1, rx->id);
 		sb_init(&b2, l2, sizeof l2);
-		sb_str(&b2, "Status: ");
 		sb_str(&b2, fm_sig_mdc_op_name(rx->op, rx->arg));
+		sb_str(&b2, " I");
+		sb_u32(&b2, rx->rx_inv, 1);
+		sb_str(&b2, "F");
+		sb_u32(&b2, rx->rx_flip, 1);
+		sb_str(&b2, "E");
+		sb_u32(&b2, rx->rx_bad_fec, 1);
 		gfx_text_bg(L->small, 6, y + 3, l1, rfg, rbg);
 		gfx_text_bg(L->small, 6, y + 4 + L->small->h, l2, rfg, rbg);
 	} else {

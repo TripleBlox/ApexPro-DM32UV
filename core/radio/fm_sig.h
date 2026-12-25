@@ -75,6 +75,9 @@ typedef struct {
 	uint16_t id;
 	uint8_t  op;
 	uint8_t  arg;
+	uint8_t  rx_inv;	// diagnostic: 0=normal (0=1200/1=1800), 1=inverted
+	uint8_t  rx_flip;	// diagnostic: 0=normal payload, 1=bit-inverted payload
+	uint8_t  rx_bad_fec;	// diagnostic: parity mismatches out of 56 ECC bits
 	uint32_t ms;
 } fm_sig_rx_state_t;
 
