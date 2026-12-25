@@ -786,19 +786,35 @@ static void handle_event(const ui_event_t *ev)
 		break;
 	}
 	case UI_EV_MDC_RX: {
-		// V3.4: Real over-the-air MDC1200 packet decoded on FM
+		// V3.4/V3.9: Real over-the-air MDC1200 packet decoded on FM — resolve contact name like DMR
 		uint8_t op = (uint8_t)(ev->index >> 8);
+		char nm[CODEPLUG_NAME_LEN + 1];
+		nm[0] = '\0';
+		if (!ui_contact_name(ev->id, false, nm))
+			(void)ui_contact_name(ev->id, true, nm);
+		uint32_t hold_ms = fm_sig_cfg()->mdc_auto_reset_s > 0u
+				 ? (uint32_t)fm_sig_cfg()->mdc_auto_reset_s * 1000u : 8000u;
+		// Always record latest MDC RX caller (Name + Number) for Home activity readout (no banner for PTT ID)
+		ui_st.mdc_rx_id    = (uint16_t)ev->id;
+		str_copy(ui_st.mdc_rx_name, sizeof ui_st.mdc_rx_name, nm);
+		ui_st.mdc_rx_until = now + hold_ms;
 		if (op == MDC_OP_SELCALL) {
 			ui_st.mdc_banner_kind  = 1;
 			ui_st.mdc_banner_id    = (uint16_t)ev->id;
-			ui_st.mdc_banner_until = now + 8000u;
+			str_copy(ui_st.mdc_banner_name, sizeof ui_st.mdc_banner_name, nm);
+			ui_st.mdc_banner_until = now + hold_ms;
 			ui_svc_beep(UI_BEEP_MESSAGE);
 			vibrate(UI_VIBE_CALL);
 		} else if (op == MDC_OP_CALL_ALERT) {
-			char who[32];
+			char who[48];
 			sbuf_t wb;
-			sb_init(&wb, who, sizeof wb);
-			sb_str(&wb, "MDC ID ");
+			sb_init(&wb, who, sizeof who);
+			if (nm[0] != '\0') {
+				sb_str(&wb, nm);
+				sb_chr(&wb, ' ');
+			} else {
+				sb_str(&wb, "MDC ID ");
+			}
 			sb_u32(&wb, ev->id, 4);
 			banner(UI_BANNER_CALL_ALERT, false, ev->id, "MDC Call Alert", who);
 			ca_beep_silenced = false;

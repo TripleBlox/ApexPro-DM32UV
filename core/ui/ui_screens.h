@@ -167,9 +167,14 @@ typedef struct {
 	bool ind_fm_banner;	// V3.2 Settings > Display > RX/TX indicators > FM Banner ("Talking"/"Receiving" on FM)
 	bool ind_icon_bar;	// V3.2 Settings > Display > RX/TX indicators > Icon bar (red TX / green RX top bar)
 	bool ind_titles;	// V3.2 Settings > Display > RX/TX indicators > Titles (red TX / green RX channel name)
-	uint8_t mdc_banner_kind; // V3.2 MDC1200 banner: 0=none, 1=SelCall(green), 2=Call Alert(warn), 3=Emergency(red)
-	uint16_t mdc_banner_id;	// V3.2 MDC1200 banner 4-hex ID
+	bool hide_freq;		// V3.9 Settings > Display > Show Frequency (false = On, true = Off)
+	uint8_t mdc_banner_kind; // V3.2/V3.9 MDC1200 banner: 0=none, 1=SelCall(green), 2=Call Alert, 3=Emergency
+	uint16_t mdc_banner_id;	// V3.2 MDC1200 banner 4-digit ID
+	char mdc_banner_name[20]; // V3.9 Resolved contact name for MDC1200 banner
 	uint32_t mdc_banner_until; // V3.2 MDC1200 banner expiry ms (0 = until dismissed)
+	uint16_t mdc_rx_id;	// V3.9 Last decoded MDC1200 PTT ID caller number (0 = none)
+	char mdc_rx_name[20];	// V3.9 Resolved contact name for MDC1200 PTT ID caller
+	uint32_t mdc_rx_until;	// V3.9 Expiry timestamp ms for Home MDC PTT ID caller readout
 	uint8_t view_prog_mode;	// V2.10d APX View/Program icon: 0=off, 1=solid (View), 2=blinking 500ms (Program)
 	bool idiot_proof;	// V2.1a Idiot-proof Mode active (always false on power-on)
 	bool idiot_confirm;	// V2.1a Gray confirmation popup waiting for OK

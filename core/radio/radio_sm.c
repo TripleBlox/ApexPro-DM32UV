@@ -7439,7 +7439,7 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			fm_unkey(sm, false, now_ms);
 #if CONFIG_BEEP
 			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
-				static const beep_seg_t mdc_ok[] = { { 1800, 35 } };
+				static const beep_seg_t mdc_ok[] = { { 910, 35 } };
 				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
 			}
 #endif
@@ -7476,7 +7476,7 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			fm_unkey(sm, false, now_ms);
 #if CONFIG_BEEP
 			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
-				static const beep_seg_t mdc_ok[] = { { 1800, 35 } };
+				static const beep_seg_t mdc_ok[] = { { 910, 35 } };
 				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
 			}
 #endif

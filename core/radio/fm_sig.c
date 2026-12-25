@@ -269,9 +269,11 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 
 	uint8_t data_bits[240];
 	size_t out = 0;
-	// Bit-sync preamble of 0s (continuous 1200 Hz after XOR precoding; ends in 0 so sync XORs to 0x048DBF6658)
+	// Standard Motorola MDC1200 bit-sync preamble: alternating 1,0,1,0... (0xAA bytes) before XOR precoding
+	// -> continuous 1800 Hz MSK (1.5 cycles/bit = 180 deg phase flip every bit) so Motorola R7 coherent MSK
+	// PLLs lock bit-clock cleanly; any even bit count ends with prev=0 so 0x07092A446F XORs to 0x048DBF6658.
 	for (uint8_t i = 0; i < bs; i++)
-		data_bits[out++] = 0u;
+		data_bits[out++] = (uint8_t)((i & 1u) ^ 1u);
 	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)

@@ -5830,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.9\n");
+	sb_str(&b, "DM32-APX V3.10\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -6869,7 +6869,7 @@ static const ui_scr_def_t tools_screen = {
 
 typedef enum { ST_TOGGLE, ST_LIST, ST_NUMBER, ST_ACTION } set_type_t;
 enum { SA_DIAG, SA_FIRMWARE, SA_CODEPLUG, SA_RESET, SA_MY_RADIO, SA_DATETIME, SA_CRASH, SA_LANGUAGE, SA_MENU_LAYOUT,
-	SA_BATT_ICON, SA_RXTX_IND, SA_FM_SIG, SA_EMERGENCY, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
+	SA_BATT_ICON, SA_RXTX_IND, SA_SHOW_FREQ, SA_FM_SIG, SA_EMERGENCY, SA_RX_PROFILE, SA_RX_LEVELING, SA_MAX_VOLUME, SA_AMP_WARM, SA_IDIOT_PROOF, SA_IDIOT_PIN, SA_IDIOT_SETTINGS, SA_HARDWARE, SA_FIXED_POS,
 	SA_SAVE_GPS_POS, SA_DATA_SERVICES, SA_BL_TEST, SA_SIG_BEGIN, SA_SIG_END, SA_SIG_IDLE };	// signaling tone steps, by sig_event_t
 
 typedef struct {
@@ -7186,6 +7186,7 @@ static const set_item_t s_display[] = {
 	ACTION(TR_NONE, "menu layout quick access large text", SA_MENU_LAYOUT),
 	ACTION(TR_NONE, "battery icon percent fuel gauge", SA_BATT_ICON),
 	ACTION(TR_NONE, "rx tx indicators fm banner icon bar titles", SA_RXTX_IND),
+	ACTION(TR_NONE, "show frequency hide numbers analog digital", SA_SHOW_FREQ),
 	TOGGLE(TRN(SET_LABEL_HINT_ROW, "Hint row"), "help", UI_SET_HINTS),
 #if CONFIG_DMR
 	TOGGLE(TRN(SET_LABEL_TG_NAME_FIRST, "Talkgroup name first"), "talk line label TG number Home",
@@ -7980,6 +7981,7 @@ static void group_item(uint16_t i, ui_item_t *it)
 	if (s->type == ST_ACTION) {
 		if (s->id == SA_MENU_LAYOUT) custom_lbl = "Menu";
 		else if (s->id == SA_BATT_ICON) custom_lbl = "Battery Icon";
+		else if (s->id == SA_SHOW_FREQ) custom_lbl = "Show Frequency";
 		else if (s->id == SA_RXTX_IND) custom_lbl = "RX/TX indicators";
 		else if (s->id == SA_FM_SIG) custom_lbl = "MDC1200";
 		else if (s->id == SA_EMERGENCY) custom_lbl = "Emergency";
@@ -8002,6 +8004,8 @@ static void group_item(uint16_t i, ui_item_t *it)
 		str_copy(it->value, sizeof it->value, ui_st.menu_large ? "Large text" : "Quick access");
 	else if (s->id == SA_BATT_ICON)
 		str_copy(it->value, sizeof it->value, ui_st.batt_icon_only ? "Icon" : "Percent");
+	else if (s->id == SA_SHOW_FREQ)
+		str_copy(it->value, sizeof it->value, ui_st.hide_freq ? "Off" : "On");
 	else if (s->id == SA_RX_PROFILE) {
 		static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
 		str_copy(it->value, sizeof it->value, rp_names[ui_st.rx_profile & 3u]);
@@ -8072,7 +8076,7 @@ static void group_select(uint16_t i, bool hold)
 	// V2.9c: In Large text mode, open a dedicated drill-down picker/entry screen for all settings parameters
 	if (ui_st.menu_large &&
 	    (s->type == ST_TOGGLE || s->type == ST_LIST || s->type == ST_NUMBER ||
-	     (s->type == ST_ACTION && (s->id == SA_MENU_LAYOUT || s->id == SA_BATT_ICON || s->id == SA_RX_PROFILE || s->id == SA_RX_LEVELING || s->id == SA_MAX_VOLUME || s->id == SA_AMP_WARM || s->id == SA_IDIOT_PIN)))) {
+	     (s->type == ST_ACTION && (s->id == SA_MENU_LAYOUT || s->id == SA_BATT_ICON || s->id == SA_SHOW_FREQ || s->id == SA_RX_PROFILE || s->id == SA_RX_LEVELING || s->id == SA_MAX_VOLUME || s->id == SA_AMP_WARM || s->id == SA_IDIOT_PIN)))) {
 		pick_set = s;
 		ui_push(SCR_SET_PICK, 0);
 		return;
@@ -8129,6 +8133,11 @@ static void group_select(uint16_t i, bool hold)
 			ui_st.batt_icon_only = !ui_st.batt_icon_only;
 			apx_save_prefs();
 			ui_toast(ui_st.batt_icon_only ? "Battery: Icon" : "Battery: Percent");
+			break;
+		case SA_SHOW_FREQ:
+			ui_st.hide_freq = !ui_st.hide_freq;
+			apx_save_prefs();
+			ui_toast(ui_st.hide_freq ? "Show Freq: Off" : "Show Freq: On");
 			break;
 		case SA_RXTX_IND:
 			ui_push(SCR_RXTX_IND, 0);
@@ -8356,7 +8365,7 @@ static uint16_t set_pick_count(void)
 	if (set_pick_is_entry()) return 1;
 	if (pick_set->type == ST_TOGGLE) return 2;
 	if (pick_set->type == ST_LIST) return pick_set->n;
-	if (pick_set->type == ST_ACTION && (pick_set->id == SA_MENU_LAYOUT || pick_set->id == SA_BATT_ICON || pick_set->id == SA_RX_LEVELING || pick_set->id == SA_AMP_WARM)) return 2;
+	if (pick_set->type == ST_ACTION && (pick_set->id == SA_MENU_LAYOUT || pick_set->id == SA_BATT_ICON || pick_set->id == SA_SHOW_FREQ || pick_set->id == SA_RX_LEVELING || pick_set->id == SA_AMP_WARM)) return 2;
 	if (pick_set->type == ST_ACTION && pick_set->id == SA_RX_PROFILE) return 4;
 	if (pick_set->type == ST_ACTION && pick_set->id == SA_MAX_VOLUME) return 10;
 	return 0;
@@ -8517,6 +8526,7 @@ static void set_pick_enter(void)
 	} else if (pick_set->type == ST_ACTION) {
 		if (pick_set->id == SA_MENU_LAYOUT) cur = ui_st.menu_large ? 1 : 0;
 		else if (pick_set->id == SA_BATT_ICON) cur = ui_st.batt_icon_only ? 1 : 0;
+		else if (pick_set->id == SA_SHOW_FREQ) cur = ui_st.hide_freq ? 0 : 1;
 		else if (pick_set->id == SA_RX_PROFILE) cur = ui_st.rx_profile & 3u;
 		else if (pick_set->id == SA_RX_LEVELING) cur = ui_st.rx_leveling ? 0 : 1;
 		else if (pick_set->id == SA_MAX_VOLUME) cur = (uint16_t)(9u - (ui_st.max_vol_att < 10u ? ui_st.max_vol_att : 0u));
@@ -8577,6 +8587,7 @@ static const char *set_pick_title(void)
 	if (pick_set && pick_set->type == ST_ACTION) {
 		if (pick_set->id == SA_MENU_LAYOUT) return "Menu";
 		if (pick_set->id == SA_BATT_ICON) return "Battery Icon";
+		if (pick_set->id == SA_SHOW_FREQ) return "Show Frequency";
 		if (pick_set->id == SA_RX_PROFILE) return "RX Profile";
 		if (pick_set->id == SA_RX_LEVELING) return "RX Leveling";
 		if (pick_set->id == SA_MAX_VOLUME) return "Max volume";
@@ -8736,6 +8747,8 @@ static void set_pick_item(uint16_t i, ui_item_t *it)
 			str_copy(it->label, sizeof it->label, i == 0 ? "Quick access" : "Large text");
 		else if (pick_set->id == SA_BATT_ICON)
 			str_copy(it->label, sizeof it->label, i == 0 ? "Percent" : "Icon");
+		else if (pick_set->id == SA_SHOW_FREQ)
+			str_copy(it->label, sizeof it->label, i == 0 ? "Off" : "On");
 		else if (pick_set->id == SA_RX_PROFILE) {
 			static const char *const rp_names[4] = { "Default", "Mid boost", "Treble boost", "Bass boost" };
 			str_copy(it->label, sizeof it->label, rp_names[i & 3u]);
@@ -8940,6 +8953,9 @@ static void set_pick_select(uint16_t i, bool hold)
 			apx_save_prefs();
 		} else if (pick_set->id == SA_BATT_ICON) {
 			ui_st.batt_icon_only = (i == 1);
+			apx_save_prefs();
+		} else if (pick_set->id == SA_SHOW_FREQ) {
+			ui_st.hide_freq = (i == 0);
 			apx_save_prefs();
 		} else if (pick_set->id == SA_RX_PROFILE) {
 			ui_st.rx_profile = (uint8_t)(i & 3u);

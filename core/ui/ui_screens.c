@@ -1625,8 +1625,9 @@ static void draw_place(const radio_view_t *v, const ui_state_t *s)
 		gfx_text(L->medium, x, base - L->medium->ascent, GLYPH_DOT, ui_col.warn);
 }
 
-static void draw_talk(const radio_view_t *v, bool label_first)
+static void draw_talk(const radio_view_t *v, const ui_state_t *s)
 {
+	bool label_first = s->label_first;
 #if CONFIG_DMR
 	if (v->ch.mode == RADIO_MODE_DMR) {
 		draw_talk_dmr(v, label_first);
@@ -1738,6 +1739,9 @@ static void draw_talk(const radio_view_t *v, bool label_first)
 		sb_str(&b, TEXT_ALT_CLOSE);
 #endif
 	} else {
+		// V3.9: Settings > Display > Show Frequency: hide channel frequency numbers when Off
+		if (s->hide_freq && !v->vfo)
+			return;
 		// A channel shows the frequency it listens on, as dual watch does, and a repeater's offset after it: no
 		// other row has either (#1031). Where PTT goes, with the arrow, only while PTT is held (transmitting, or
 		// refused: an out-of-band refusal needs the TX frequency in view) and in the VFO, whose receive frequency
@@ -2794,7 +2798,7 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 			draw_home_large(v, s);
 		} else {
 			draw_place(v, s);
-			draw_talk(v, s->label_first);
+			draw_talk(v, s);
 			draw_chips(v, s);
 		}
 		bool em_active = ui_svc_emergency_active() && !ui_svc_emergency_silent();
@@ -3415,7 +3419,7 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 		const font_t *cf = gfx_text_width(L->large, buf) <= w - 4 ? L->large : L->medium;
 		gfx_text_fit(cf, buf, w - 4, fit, sizeof fit);
 		gfx_text(cf, (w - gfx_text_width(cf, fit)) / 2, L->channel_y, fit, tx ? ui_col.tx : ui_col.fg);
-		draw_talk(v, s->label_first);
+		draw_talk(v, s);
 		if (ui_svc_emergency_active() && !ui_svc_emergency_silent() && v->state == RS_IDLE) {
 			int by = L->chips_y + L->small->h + 6, bh = 36;
 			gfx_fill(0, by, w, bh, ui_col.warn);
@@ -3514,8 +3518,20 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 			draw_activity(v, s);
 	} else {
 		draw_place(v, s);
-		draw_talk(v, s->label_first);
+		draw_talk(v, s);
 		draw_chips(v, s);
+		if (ui_apx_portrait() && !s->hide_freq && !v->vfo && v->ch.mode != RADIO_MODE_FM &&
+		    v->state == RS_IDLE && s->mdc_banner_kind == 0 && s->banner.kind == UI_BANNER_NONE) {
+			const ui_layout_t *L = &ui_layout;
+			char fbuf[24];
+			sbuf_t fb;
+			sb_init(&fb, fbuf, sizeof fbuf);
+			sb_freq(&fb, v->ch.rx_hz);
+			sb_str(&fb, " MHz");
+			int fw = gfx_text_width(L->small, fbuf);
+			int fx = fw < gfx_width() ? (gfx_width() - fw) / 2 : 0;
+			gfx_text(L->small, fx, L->chips_y + L->small->h + 4, fbuf, ui_col.dim);
+		}
 		if (ui_layout.sep_y >= 0 && !ui_apx_portrait())
 			gfx_hline(0, ui_layout.sep_y, gfx_width(), ui_col.line);
 		draw_activity(v, s);
@@ -3535,7 +3551,34 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, word)) / 2, by + (bh - L->medium->h) / 2,
 			word, bfg, bbg);
 	}
-	// V3.2: MDC1200 banners (SelCall & Call Alert = green/white, Emergency = orange/black)
+	// V3.9: Normal MDC1200 PTT ID caller readout on Home (Name + Number like DMR, no banner)
+	if (ui_apx_portrait() && v->ch.mode == RADIO_MODE_FM && s->mdc_rx_id != 0 &&
+	    s->mdc_banner_kind == 0 && s->banner.kind == UI_BANNER_NONE &&
+	    (s->mdc_rx_until == 0 || (int32_t)(s->mdc_rx_until - s->now_ms) > 0)) {
+		const ui_layout_t *L = &ui_layout;
+		int w = gfx_width();
+		int cy = L->chips_y + L->small->h + 8;
+		char l1[32], l2[24], f1[32], f2[24];
+		sbuf_t b1, b2;
+		sb_init(&b1, l1, sizeof l1);
+		sb_init(&b2, l2, sizeof l2);
+		if (s->mdc_rx_name[0] != '\0') {
+			sb_str(&b1, s->mdc_rx_name);
+			sb_u32(&b2, s->mdc_rx_id, 4);
+			sb_str(&b2, "  MDC");
+		} else {
+			sb_str(&b1, "MDC ");
+			sb_u32(&b1, s->mdc_rx_id, 4);
+			sb_str(&b2, "ID ");
+			sb_u32(&b2, s->mdc_rx_id, 4);
+		}
+		gfx_text_fit(L->medium, l1, w - 8, f1, sizeof f1);
+		gfx_text_fit(L->small, l2, w - 8, f2, sizeof f2);
+		color_t c1 = v->state == RS_RX ? ui_col.rx : ui_col.fg;
+		gfx_text(L->medium, (w - gfx_text_width(L->medium, f1)) / 2, cy, f1, c1);
+		gfx_text(L->small, (w - gfx_text_width(L->small, f2)) / 2, cy + L->medium->h + 2, f2, ui_col.dim);
+	}
+	// V3.2/V3.9: MDC1200 banners (SelCall only = green/white with Name + ID, Emergency = orange/black)
 	if (ui_apx_portrait() && s->mdc_banner_kind != 0 &&
 	    (s->mdc_banner_until == 0 || (int32_t)(s->mdc_banner_until - s->now_ms) > 0)) {
 		const ui_layout_t *L = &ui_layout;
@@ -3544,16 +3587,35 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		int by = L->hint_y - bh - 8;
 		color_t bbg = s->mdc_banner_kind == 3 ? ui_col.warn : ui_col.rx;
 		color_t bfg = s->mdc_banner_kind == 3 ? ui_col.pill_dark_fg : ui_col.pill_fg;
-		const char *hdr = s->mdc_banner_kind == 1 ? "SelCall" :
-				  s->mdc_banner_kind == 2 ? "Call Alert" : "MDC Emergency";
-		char idbuf[16];
-		sbuf_t ib;
-		sb_init(&ib, idbuf, sizeof idbuf);
-		sb_str(&ib, "ID ");
-		sb_u32(&ib, s->mdc_banner_id, 4);
+		char line1[32], line2[32], fit1[32], fit2[32];
+		sbuf_t b1, b2;
+		sb_init(&b1, line1, sizeof line1);
+		sb_init(&b2, line2, sizeof line2);
+		if (s->mdc_banner_kind == 1) {
+			if (s->mdc_banner_name[0] != '\0') {
+				sb_str(&b1, s->mdc_banner_name);
+			} else {
+				sb_str(&b1, "SelCall ");
+				sb_u32(&b1, s->mdc_banner_id, 4);
+			}
+			sb_str(&b2, "ID ");
+			sb_u32(&b2, s->mdc_banner_id, 4);
+			sb_str(&b2, "  SelCall");
+		} else {
+			sb_str(&b1, s->mdc_banner_kind == 2 ? "Call Alert" : "MDC Emergency");
+			if (s->mdc_banner_name[0] != '\0') {
+				sb_str(&b2, s->mdc_banner_name);
+				sb_chr(&b2, ' ');
+			} else {
+				sb_str(&b2, "ID ");
+			}
+			sb_u32(&b2, s->mdc_banner_id, 4);
+		}
 		gfx_fill(0, by, w, bh, bbg);
-		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, hdr)) / 2, by + 4, hdr, bfg, bbg);
-		gfx_text_bg(L->small, (w - gfx_text_width(L->small, idbuf)) / 2, by + 6 + L->medium->h, idbuf, bfg, bbg);
+		gfx_text_fit(L->medium, line1, w - 8, fit1, sizeof fit1);
+		gfx_text_fit(L->small, line2, w - 8, fit2, sizeof fit2);
+		gfx_text_bg(L->medium, (w - gfx_text_width(L->medium, fit1)) / 2, by + 4, fit1, bfg, bbg);
+		gfx_text_bg(L->small, (w - gfx_text_width(L->small, fit2)) / 2, by + 6 + L->medium->h, fit2, bfg, bbg);
 	}
 	ui_draw_banner(s);
 	if (ui_apx_portrait()) {
@@ -3666,11 +3728,11 @@ static const font_t *dual_name_font(const ui_state_t *s, int i, const font_t *nf
 // gap, then the unit, never a digit: the end was cut there before ("CC1", #837)
 static char dual_r3[80];	// its three forms: static, the ui task's stack is tight
 
-static void dual_row3(const ui_dual_pane_t *p, char *buf, size_t len)
+static void dual_row3(const ui_dual_pane_t *p, bool hide_freq, char *buf, size_t len)
 {
 	sbuf_t b;
 	sb_init(&b, buf, len);
-	if (p->mode != RADIO_MODE_DMR || p->vfo) {
+	if (p->mode != RADIO_MODE_DMR || p->vfo || hide_freq) {
 		sb_str(&b, p->detail);
 		return;
 	}
@@ -3769,7 +3831,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 			need += gfx_text_width(dual_num_font(f), fit) + dual_num_font(f)->w / 2;
 		}
 		// Row 3 has room for it after the frequency and chips
-		dual_row3(p, dual_r3, sizeof dual_r3);
+		dual_row3(p, s->hide_freq, dual_r3, sizeof dual_r3);
 		int room3 = w - x0 - gfx_text_width(ft->detail, dual_r3) - 2 * ft->detail->w;
 		pill3 = x0 + need > w - dual_pill_w(word) - sm->w / 2 - 1 && room3 >= dual_pill_w(word);
 	}
@@ -3834,7 +3896,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 		c2 = ui_col.rx;
 	} else if (p->mode == RADIO_MODE_DMR) {
 		sb_str(&b, p->target[0] ? p->target : "DMR");
-		if (ft->detail == NULL && !p->vfo)
+		if (ft->detail == NULL && !p->vfo && !s->hide_freq)
 			sb_freq(&rb, p->rx_hz);
 		else if (ft->detail == NULL)
 			sb_str(&rb, p->detail);
@@ -3844,8 +3906,12 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 		if (ft->detail == NULL)
 			sb_str(&rb, p->detail);
 	} else {
-		sb_freq(&b, p->rx_hz);
-		sb_str(&b, " MHz");
+		if (!s->hide_freq) {
+			sb_freq(&b, p->rx_hz);
+			sb_str(&b, " MHz");
+		} else {
+			sb_str(&b, dual_mode_word(p));
+		}
 		if (ft->detail == NULL)
 			sb_str(&rb, p->detail);
 	}
@@ -3891,7 +3957,7 @@ static void dual_pane(const radio_view_t *v, const ui_state_t *s, int i, int y, 
 				 tx ? ui_col.tx : ui_col.fg);
 			r3 -= sm->w / 2 + 1;
 		}
-		dual_row3(p, dual_r3, sizeof dual_r3);
+		dual_row3(p, s->hide_freq, dual_r3, sizeof dual_r3);
 		color_t c3 = ui_col.dim;
 #if CONFIG_YSF
 		// A YSF caller's distance that had no room in row 2 (fit: the caller as drawn there)
@@ -4708,7 +4774,7 @@ void ui_draw_emergency(const radio_view_t *v, const ui_state_t *s, uint32_t id, 
 			draw_home_large(v, s);
 		} else {
 			draw_place(v, s);
-			draw_talk(v, s->label_first);
+			draw_talk(v, s);
 			draw_chips(v, s);
 		}
 		int by = L->chips_y + L->small->h + 6;

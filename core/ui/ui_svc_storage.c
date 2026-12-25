@@ -147,18 +147,22 @@ void ui_svc_apx_kv_load(void *ui_state_ptr)
 {
 	ui_state_t *s = (ui_state_t *)ui_state_ptr;
 	static uint8_t buf[260];
-	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_UI, buf, 8) >= 5) {
-		uint8_t f = buf[0];
-		s->batt_icon_only = (f & 0x01u) != 0;
-		s->menu_large     = (f & 0x02u) != 0;
-		s->dt_gps_fix     = (f & 0x04u) != 0;
-		s->dt_12h         = (f & 0x08u) != 0;
-		s->ind_fm_banner  = (f & 0x10u) != 0;
-		s->ind_icon_bar   = (f & 0x20u) != 0;
-		s->ind_titles     = (f & 0x40u) != 0;
-		s->large_text     = (f & 0x80u) != 0;
-		s->dt_tz_offset   = (int8_t)buf[1];
-		if (buf[4] <= 90u) s->low_batt_pct = buf[4];
+	if (s != NULL) {
+		int ui_n = codeplug_kv_get(CODEPLUG_KEY_APX_UI, buf, 8);
+		if (ui_n >= 5) {
+			uint8_t f = buf[0];
+			s->batt_icon_only = (f & 0x01u) != 0;
+			s->menu_large     = (f & 0x02u) != 0;
+			s->dt_gps_fix     = (f & 0x04u) != 0;
+			s->dt_12h         = (f & 0x08u) != 0;
+			s->ind_fm_banner  = (f & 0x10u) != 0;
+			s->ind_icon_bar   = (f & 0x20u) != 0;
+			s->ind_titles     = (f & 0x40u) != 0;
+			s->large_text     = (f & 0x80u) != 0;
+			s->dt_tz_offset   = (int8_t)buf[1];
+			if (buf[4] <= 90u) s->low_batt_pct = buf[4];
+			if (ui_n >= 6) s->hide_freq = (buf[5] & 0x01u) != 0;
+		}
 	}
 	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_AUDIO, buf, 8) >= 5) {
 		s->rx_profile    = buf[0] & 3u;
@@ -262,6 +266,7 @@ void ui_svc_apx_kv_save_all(const void *ui_state_ptr)
 	ui[2] = SETTINGS_FIELD(theme) & 3u;
 	ui[3] = SETTINGS_FIELD(brightness);
 	ui[4] = s->low_batt_pct <= 90u ? s->low_batt_pct : 0u;
+	ui[5] = s->hide_freq ? 0x01u : 0u;
 	codeplug_kv_set(CODEPLUG_KEY_APX_UI, ui, 8);
 
 	uint8_t aud[8] = { 0 };
