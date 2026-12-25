@@ -269,11 +269,11 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 
 	uint8_t data_bits[240];
 	size_t out = 0;
-	// Standard Motorola MDC1200 bit-sync preamble: alternating 1,0,1,0... (0xAA bytes) before XOR precoding
-	// -> continuous 1800 Hz MSK (1.5 cycles/bit = 180 deg phase flip every bit) so Motorola R7 coherent MSK
-	// PLLs lock bit-clock cleanly; any even bit count ends with prev=0 so 0x07092A446F XORs to 0x048DBF6658.
+	// Standard Motorola MDC1200 bit-sync preamble: 0x00 bytes before XOR -> all 0 symbols after XOR
+	// With CCIR/Motorola MSK tone polarity (0 = 1800 Hz, 1 = 1200 Hz), this sends continuous 1800 Hz
+	// (1.5 cycles/bit) and ends with prev=0 so 0x07092A446F XORs to 0x048DBF6658 (on-air 0xFB724099A7).
 	for (uint8_t i = 0; i < bs; i++)
-		data_bits[out++] = (uint8_t)((i & 1u) ^ 1u);
+		data_bits[out++] = 0u;
 	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
@@ -398,12 +398,13 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	if (!tx->active)
 		return 0;
 	int32_t amp = tx->amp > 0 ? tx->amp : 16383;
-	// 1200 Hz -> step = (1200 / 8000) * 2^32 = 644245094
-	// 1800 Hz -> step = (1800 / 8000) * 2^32 = 966367642
+	// Standard Motorola MDC1200 / CCIR MSK tone mapping:
+	//   symbol 0 (bit unchanged) -> 1800 Hz: step = (1800 / 8000) * 2^32 = 966367642
+	//   symbol 1 (bit changed)   -> 1200 Hz: step = (1200 / 8000) * 2^32 = 644245094
 	// Samples per bit = 8000 / 1200 = 20 / 3
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
-		uint32_t step = tx->bits[tx->bit_idx] ? 966367642u : 644245094u;
+		uint32_t step = tx->bits[tx->bit_idx] ? 644245094u : 966367642u;
 		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
 		tx->phase_acc += step;
 		tx->sample_in_bit += 3u;
