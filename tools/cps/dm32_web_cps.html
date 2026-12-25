@@ -1,0 +1,1240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DM32-APX Web CPS</title>
+<style>
+:root{
+  --bg:#0d1117;--panel:#161b22;--panel2:#1c222b;--border:#30363d;
+  --text:#e6edf3;--muted:#8b949e;--accent:#3b82f6;--accent2:#2563eb;
+  --green:#22c55e;--red:#ef4444;--orange:#f59e0b;--radius:10px;
+  --log-bg:#090c10;--log-fg:#9ca3af;--btn-hover:#232b36;--h3:#c9d1d9;
+  --nav-active-bg:rgba(59,130,246,.18);--nav-active-fg:#93c5fd;
+  --pill-active-bg:rgba(59,130,246,.3);--pill-active-fg:#dbeafe;
+  --danger-bg:rgba(239,68,68,.15);--danger-fg:#fca5a5;
+}
+:root[data-theme="light"]{
+  --bg:#f4f6f9;--panel:#ffffff;--panel2:#edf1f7;--border:#d0d7de;
+  --text:#1f2328;--muted:#57606a;--accent:#2563eb;--accent2:#1d4ed8;
+  --green:#16a34a;--red:#dc2626;--orange:#d97706;
+  --log-bg:#f8fafc;--log-fg:#334155;--btn-hover:#e2e8f0;--h3:#1f2328;
+  --nav-active-bg:rgba(37,99,235,.12);--nav-active-fg:#1d4ed8;
+  --pill-active-bg:rgba(37,99,235,.18);--pill-active-fg:#1e40af;
+  --danger-bg:rgba(220,38,38,.1);--danger-fg:#b91c1c;
+}
+*{box-sizing:border-box;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+body{margin:0;background:var(--bg);color:var(--text);display:flex;height:100vh;overflow:hidden;font-size:13.5px;}
+aside{width:236px;background:var(--panel);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;}
+.brand{padding:16px 16px 12px;border-bottom:1px solid var(--border);}
+.brand h1{margin:0;font-size:16px;letter-spacing:.3px;display:flex;align-items:center;gap:8px;}
+.badge{font-size:10px;background:#1d4ed8;color:#fff;padding:2px 6px;border-radius:999px;font-weight:600;}
+.brand p{margin:4px 0 0;font-size:11.5px;color:var(--muted);}
+nav{flex:1;overflow-y:auto;padding:8px;}
+.nav-sec{font-size:10.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);padding:10px 10px 4px;font-weight:700;}
+.nav-btn{width:100%;text-align:left;background:transparent;border:none;color:var(--text);padding:8px 10px;border-radius:8px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;font-size:13px;margin-bottom:2px;}
+.nav-btn:hover{background:var(--panel2);}
+.nav-btn.active{background:var(--nav-active-bg);color:var(--nav-active-fg);font-weight:600;}
+.pill{font-size:11px;background:var(--panel2);color:var(--muted);padding:1px 7px;border-radius:999px;}
+.nav-btn.active .pill{background:var(--pill-active-bg);color:var(--pill-active-fg);}
+main{flex:1;display:flex;flex-direction:column;overflow:hidden;}
+header{background:var(--panel);border-bottom:1px solid var(--border);padding:10px 18px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+header .spacer{flex:1;}
+.src-tag{font-size:12px;color:var(--muted);background:var(--panel2);padding:5px 10px;border-radius:6px;border:1px solid var(--border);}
+select,input,textarea{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 9px;font-size:13px;}
+select:focus,input:focus{outline:none;border-color:var(--accent);}
+button{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 12px;font-size:12.5px;cursor:pointer;font-weight:500;}
+button:hover{border-color:var(--muted);background:var(--btn-hover);}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;}
+button.primary:hover{background:var(--accent2);}
+button.green{background:#16a34a;border-color:#16a34a;color:#fff;}
+button.green:hover{background:#15803d;}
+button.danger{background:var(--danger-bg);border-color:rgba(239,68,68,.4);color:var(--danger-fg);}
+button.danger:hover{background:rgba(239,68,68,.24);}
+button.sm{padding:4px 8px;font-size:11.5px;}
+.content{flex:1;overflow-y:auto;padding:18px 22px;}
+.tab{display:none;}
+.tab.active{display:block;}
+h2{margin:0 0 12px;font-size:18px;font-weight:600;}
+h3{margin:0 0 10px;font-size:14px;font-weight:600;color:var(--h3);}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px;}
+.grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:var(--radius);padding:15px;margin-bottom:14px;}
+.field{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;}
+.field label{font-size:12px;color:var(--muted);font-weight:500;}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;}
+.toggle{display:flex;align-items:center;justify-content:space-between;padding:7px 0;border-bottom:1px solid rgba(48,54,61,.55);}
+.toggle:last-child{border-bottom:none;}
+.toggle span small{display:block;color:var(--muted);font-size:11.5px;}
+.toggle input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);cursor:pointer;}
+table{width:100%;border-collapse:collapse;font-size:12.5px;}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);white-space:nowrap;}
+th{color:var(--muted);font-weight:600;background:var(--panel2);position:sticky;top:0;z-index:1;}
+tr:hover td{background:rgba(59,130,246,.07);}
+tr.selected td{background:rgba(59,130,246,.18);}
+.tbl-wrap{max-height:420px;overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--panel);}
+.stat-box{background:var(--panel2);border:1px solid var(--border);border-radius:8px;padding:12px 14px;}
+.stat-box .num{font-size:22px;font-weight:700;}
+.stat-box .lbl{font-size:12px;color:var(--muted);}
+.log{background:var(--log-bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:var(--log-fg);max-height:170px;overflow:auto;white-space:pre-wrap;}
+.toast{position:fixed;bottom:18px;right:18px;background:#1f2937;color:#fff;padding:10px 15px;border-radius:8px;border:1px solid var(--accent);box-shadow:0 8px 24px rgba(0,0,0,.45);display:none;z-index:99;font-size:13px;}
+.chip{display:inline-flex;align-items:center;gap:6px;background:var(--panel2);border:1px solid var(--border);padding:3px 8px;border-radius:999px;font-size:12px;margin:2px;}
+.chip button{padding:0 4px;border:none;background:transparent;color:#f87171;font-weight:700;}
+.preview-bar{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;}
+.pv-pill{padding:5px 12px;border-radius:6px;font-weight:700;font-size:12.5px;}
+.pv-tx{background:#dc2626;color:#fff;}
+.pv-rx{background:#16a34a;color:#fff;}
+.pv-emg{background:#f59e0b;color:#000;}
+.inline-input{width:84px;padding:4px 6px;font-size:12px;}
+.inline-name{width:115px;padding:4px 6px;font-size:12px;}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">
+    <h1>DM32-APX <span class="badge">Web CPS</span></h1>
+    <p>RadioFoundry OpenFW + APX RFKV</p>
+  </div>
+  <nav id="nav">
+    <div class="nav-sec">Radio &amp; Files</div>
+    <button class="nav-btn active" data-tab="sync">Radio Sync &amp; Files</button>
+    <button class="nav-btn" data-tab="general">General &amp; Boot</button>
+
+    <div class="nav-sec">Codeplug</div>
+    <button class="nav-btn" data-tab="channels">Channels <span class="pill" id="cnt-ch">0</span></button>
+    <button class="nav-btn" data-tab="zones">Zones <span class="pill" id="cnt-zn">0</span></button>
+    <button class="nav-btn" data-tab="contacts">DMR Contacts <span class="pill" id="cnt-ct">0</span></button>
+    <button class="nav-btn" data-tab="mdc_contacts">MDC1200 Contacts <span class="pill" id="cnt-mdc">0</span></button>
+    <button class="nav-btn" data-tab="lists">RX Group Lists <span class="pill" id="cnt-gl">0</span></button>
+
+    <div class="nav-sec">DM32-APX Features</div>
+    <button class="nav-btn" data-tab="apx_ui">Display &amp; RX/TX Indicators</button>
+    <button class="nav-btn" data-tab="apx_audio">Audio &amp; Max Volume</button>
+    <button class="nav-btn" data-tab="apx_idiot">Idiot-Proof Mode</button>
+    <button class="nav-btn" data-tab="apx_sig">MDC &amp; Quick Call II</button>
+    <button class="nav-btn" data-tab="apx_presets">QCII Presets (1–9)</button>
+  </nav>
+</aside>
+
+<main>
+  <header>
+    <select id="port-select" title="DM-32UV Serial Port" style="min-width:210px"></select>
+    <button onclick="refreshPorts()" title="Refresh serial ports">↻ Ports</button>
+    <button class="primary" onclick="readFromRadio()">⬇ Read Radio</button>
+    <button class="green" onclick="writeToRadio()">⬆ Write Radio</button>
+    <span class="spacer"></span>
+    <span class="src-tag" id="source-tag">Loading…</span>
+    <button id="theme-btn" onclick="toggleTheme()" title="Toggle Light / Dark theme">☀ Light</button>
+    <button onclick="document.getElementById('bin-file').click()">Open .bin</button>
+    <button class="primary" onclick="downloadBin()">Save .bin</button>
+    <input type="file" id="bin-file" accept=".bin" style="display:none" onchange="uploadBin(this)">
+    <input type="file" id="json-file" accept=".json" style="display:none" onchange="uploadJson(this)">
+    <input type="file" id="csv-file" accept=".csv" style="display:none" onchange="uploadSheet('channels', this)">
+    <input type="file" id="csv-zones-file" accept=".csv" style="display:none" onchange="uploadSheet('zones', this)">
+    <input type="file" id="csv-contacts-file" accept=".csv" style="display:none" onchange="uploadSheet('contacts', this)">
+    <input type="file" id="csv-mdc-contacts-file" accept=".csv" style="display:none" onchange="uploadSheet('mdc_contacts', this)">
+    <input type="file" id="csv-rxgroups-file" accept=".csv" style="display:none" onchange="uploadSheet('rx_groups', this)">
+    <input type="file" id="csv-settings-file" accept=".csv" style="display:none" onchange="uploadSheet('settings', this)">
+  </header>
+
+  <div class="content">
+    <!-- TAB: SYNC -->
+    <section class="tab active" id="tab-sync">
+      <h2>Radio Sync &amp; Project Overview</h2>
+      <div class="grid3" style="margin-bottom:14px;">
+        <div class="stat-box"><div class="num" id="st-ch">0</div><div class="lbl">Channels (max 1,024)</div></div>
+        <div class="stat-box"><div class="num" id="st-zn">0</div><div class="lbl">Zones (max 68)</div></div>
+        <div class="stat-box"><div class="num" id="st-ct">0</div><div class="lbl">DMR Contacts (max 960)</div></div>
+        <div class="stat-box"><div class="num" id="st-mdc">0</div><div class="lbl">MDC1200 Contacts (max 64)</div></div>
+        <div class="stat-box"><div class="num" id="st-gl">0</div><div class="lbl">RX Group Lists (max 76)</div></div>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h3>USB Serial Radio Operations (DM-32UV)</h3>
+          <p style="color:var(--muted);margin-top:0;line-height:1.5;">
+            Plug in your DM-32UV (powered on normally, <b>not</b> bootloader mode), click <b>↻ Ports</b>, then use <b>Read Radio</b> or <b>Write Radio</b>.
+            Writes automatically use <code>--offset 0x700000 --board dm32</code> and pack all DM32-APX settings into the codeplug's <code>RFKV</code> sector (<code>0x0E000</code>).
+          </p>
+          <div class="row">
+            <button onclick="radioInfo()">Radio Info</button>
+            <button class="primary" onclick="readFromRadio()">⬇ Read from Radio</button>
+            <button class="green" onclick="writeToRadio()">⬆ Write to Radio</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>File Import / Export</h3>
+          <p style="color:var(--muted);margin-top:0;line-height:1.5;">
+            Compatible with RadioFoundry / OpenFW <code>.bin</code> codeplugs (<code>0x120000</code> bytes), JSON project backups, and bulk CSV channel editing.
+          </p>
+          <div class="row">
+            <button onclick="document.getElementById('bin-file').click()">Open .bin</button>
+            <button class="primary" onclick="downloadBin()">Export .bin</button>
+            <button onclick="document.getElementById('json-file').click()">Import JSON</button>
+            <button onclick="exportJson()">Export JSON</button>
+            <button class="green" onclick="downloadStandalone()">⬇ Download Standalone HTML</button>
+            <button class="danger" onclick="newCodeplug()">New Blank</button>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Spreadsheets (6 CSV Sheets — Excel / Numbers / Google Sheets)</h3>
+        <p style="color:var(--muted);margin-top:0;line-height:1.45;">
+          Export any sheet as a ready-to-edit CSV template, edit it in Excel / Numbers / Google Sheets, and re-import it here.
+          <b>All Settings</b> uses Column 1 = Setting Name, Column 2 = Value (e.g. <code>On/Off</code>, <code>Mid Boost</code>, <code>Earpiece</code>), and Column 3 = Allowed Values guide.
+        </p>
+        <table>
+          <thead><tr><th>Sheet</th><th>Contents</th><th>Download / Export</th><th>Import</th></tr></thead>
+          <tbody>
+            <tr><td><b>1. Channels</b></td><td>All channels &amp; FM/DMR settings</td><td><button class="sm" onclick="exportSheet('channels')">⬇ Export channels.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-file').click()">⬆ Import channels.csv</button></td></tr>
+            <tr><td><b>2. Zones</b></td><td>All zones &amp; channel member lists</td><td><button class="sm" onclick="exportSheet('zones')">⬇ Export zones.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-zones-file').click()">⬆ Import zones.csv</button></td></tr>
+            <tr><td><b>3. DMR Contacts</b></td><td>All DMR Talkgroups, Private IDs, All-Call</td><td><button class="sm" onclick="exportSheet('contacts')">⬇ Export contacts.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-contacts-file').click()">⬆ Import contacts.csv</button></td></tr>
+            <tr><td><b>4. MDC1200 Contacts</b></td><td>Separate 4-digit MDC1200 radio directory (<code>0001–9999</code>)</td><td><button class="sm" onclick="exportSheet('mdc_contacts')">⬇ Export mdc_contacts.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-mdc-contacts-file').click()">⬆ Import mdc_contacts.csv</button></td></tr>
+            <tr><td><b>5. RX Group Lists</b></td><td>All RX group lists &amp; DMR contact members</td><td><button class="sm" onclick="exportSheet('rx_groups')">⬇ Export rx_groups.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-rxgroups-file').click()">⬆ Import rx_groups.csv</button></td></tr>
+            <tr><td><b>6. All Settings</b></td><td>General, Display, RX/TX Ind, Audio, Idiot-Proof, MDC1200, QCII &amp; Presets 1–9</td><td><button class="sm" onclick="exportSheet('settings')">⬇ Export settings.csv</button></td><td><button class="primary sm" onclick="document.getElementById('csv-settings-file').click()">⬆ Import settings.csv</button></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3>Activity &amp; Transfer Log</h3>
+        <div class="log" id="log-box">Ready.</div>
+      </div>
+    </section>
+
+    <!-- TAB: GENERAL -->
+    <section class="tab" id="tab-general">
+      <h2>General &amp; Boot Settings</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Radio Identity &amp; Boot Screen</h3>
+          <div class="field"><label>Callsign / Radio Name (max 8 chars)</label><input id="g-callsign" maxlength="8" oninput="bindGen()"></div>
+          <div class="field"><label>Own DMR ID (1–16776415)</label><input id="g-dmrid" type="number" min="0" max="16776415" oninput="bindGen()"></div>
+          <div class="field"><label>Boot Screen Line 1 (max 16 chars)</label><input id="g-boot1" maxlength="16" oninput="bindGen()"></div>
+          <div class="field"><label>Boot Screen Line 2 (max 16 chars)</label><input id="g-boot2" maxlength="16" oninput="bindGen()"></div>
+        </div>
+        <div class="card">
+          <h3>DMR Data Services &amp; Standard RFKV Tones</h3>
+          <div class="field"><label>ARS Server DMR ID (0 = Off)</label><input id="g-ars" type="number" min="0" max="16776415" oninput="bindGen()"></div>
+          <div class="field"><label>IP Gateway DMR ID (0 = Off)</label><input id="g-ipgw" type="number" min="0" max="16776415" oninput="bindGen()"></div>
+          <div class="toggle"><span>Call End Tone</span><input type="checkbox" id="g-t-end" onchange="bindGen()"></div>
+          <div class="toggle"><span>TX Timeout (TOT) Warning Tone</span><input type="checkbox" id="g-t-tot" onchange="bindGen()"></div>
+          <div class="toggle"><span>Low / Critical Battery Tone</span><input type="checkbox" id="g-t-batt" onchange="bindGen()"></div>
+          <div class="toggle"><span>TX Deny / Bonk Tone</span><input type="checkbox" id="g-t-deny" onchange="bindGen()"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: CHANNELS -->
+    <section class="tab" id="tab-channels">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">Channels</h2>
+        <input id="ch-search" placeholder="Search name or MHz…" oninput="renderChannels()" style="width:200px;">
+        <select id="ch-filter" onchange="renderChannels()">
+          <option value="ALL">All Modes</option>
+          <option value="FM">FM Only</option>
+          <option value="DMR">DMR Only</option>
+        </select>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addChannel()">+ Add Channel</button>
+        <button onclick="dupChannel()">Duplicate</button>
+        <button class="danger" onclick="delChannel()">Delete</button>
+        <button onclick="document.getElementById('csv-file').click()">Import CSV</button>
+        <button onclick="window.location='/api/export/csv'">Export CSV</button>
+      </div>
+      <div class="tbl-wrap" style="margin-bottom:14px;">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Name</th><th>Mode</th><th>RX MHz</th><th>TX MHz</th><th>BW</th><th>RX Tone</th><th>TX Tone</th><th>CC/TS</th><th>Contact</th><th>Flags</th></tr>
+          </thead>
+          <tbody id="ch-tbody"></tbody>
+        </table>
+      </div>
+      <div class="card" id="ch-editor" style="display:none;">
+        <h3>Edit Channel #<span id="ce-num-lbl"></span></h3>
+        <div class="grid3">
+          <div class="field"><label>Channel # (1–1024)</label><input id="ce-num" type="number" min="1" max="1024" onchange="saveChEdit()"></div>
+          <div class="field"><label>Name (max 16)</label><input id="ce-name" maxlength="16" oninput="saveChEdit()"></div>
+          <div class="field"><label>Mode</label>
+            <select id="ce-mode" onchange="saveChEdit()"><option value="FM">FM</option><option value="DMR">DMR</option></select>
+          </div>
+          <div class="field"><label>RX Frequency (MHz)</label><input id="ce-rx" type="number" step="0.00001" onchange="saveChEdit()"></div>
+          <div class="field"><label>TX Frequency (MHz)</label><input id="ce-tx" type="number" step="0.00001" onchange="saveChEdit()"></div>
+          <div class="field"><label>Bandwidth</label>
+            <select id="ce-bw" onchange="saveChEdit()"><option value="12.5k">12.5 kHz (Narrow)</option><option value="25k">25 kHz (Wide)</option></select>
+          </div>
+          <div class="field"><label>TX Power (0=Default, 1–9)</label><input id="ce-pwr" type="number" min="0" max="9" onchange="saveChEdit()"></div>
+          <div class="field"><label>RX CTCSS/DCS (e.g. None, 100.0, D023N)</label><input id="ce-rxt" onchange="saveChEdit()"></div>
+          <div class="field"><label>TX CTCSS/DCS (e.g. None, 100.0, D023N)</label><input id="ce-txt" onchange="saveChEdit()"></div>
+          <div class="field"><label>TX Timeout (seconds, 0=Off)</label><input id="ce-tot" type="number" min="0" max="3825" step="15" onchange="saveChEdit()"></div>
+          <div class="field"><label>DMR Color Code (0–15)</label><input id="ce-cc" type="number" min="0" max="15" onchange="saveChEdit()"></div>
+          <div class="field"><label>DMR Timeslot</label>
+            <select id="ce-ts" onchange="saveChEdit()"><option value="1">TS 1</option><option value="2">TS 2</option></select>
+          </div>
+          <div class="field"><label>DMR TX Contact</label><select id="ce-ct" onchange="saveChEdit()"></select></div>
+          <div class="field"><label>DMR RX Group List</label><select id="ce-gl" onchange="saveChEdit()"></select></div>
+          <div class="field"><label>Per-Channel DMR ID Override (0=Radio's)</label><input id="ce-id" type="number" min="0" max="16776415" onchange="saveChEdit()"></div>
+        </div>
+        <div class="row" style="margin-top:6px;">
+          <label class="chip"><input type="checkbox" id="ce-rxo" onchange="saveChEdit()"> RX Only</label>
+          <label class="chip"><input type="checkbox" id="ce-dmo" onchange="saveChEdit()"> Direct Mode (DMO)</label>
+          <label class="chip"><input type="checkbox" id="ce-skip" onchange="saveChEdit()"> Scan Skip</label>
+          <label class="chip"><input type="checkbox" id="ce-vox" onchange="saveChEdit()"> VOX</label>
+          <label class="chip"><input type="checkbox" id="ce-nobeep" onchange="saveChEdit()"> No Permit Beep</label>
+          <label class="chip"><input type="checkbox" id="ce-noeco" onchange="saveChEdit()"> No Eco</label>
+          <label class="chip"><input type="checkbox" id="ce-burst" onchange="saveChEdit()"> 1750 Hz Burst</label>
+          <label class="chip"><input type="checkbox" id="ce-a1" onchange="saveChEdit()"> Talker Alias TS1</label>
+          <label class="chip"><input type="checkbox" id="ce-a2" onchange="saveChEdit()"> Talker Alias TS2</label>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: ZONES -->
+    <section class="tab" id="tab-zones">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">Zones (max 68, up to 80 ch/zone)</h2>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addZone()">+ Add Zone</button>
+        <button onclick="document.getElementById('csv-zones-file').click()">Import CSV</button>
+        <button onclick="exportSheet('zones')">Export CSV</button>
+      </div>
+      <div class="grid2">
+        <div class="card">
+          <h3>Zones</h3>
+          <div id="zn-list"></div>
+        </div>
+        <div class="card" id="zn-editor" style="display:none;">
+          <div class="row" style="margin-bottom:10px;">
+            <input id="ze-name" maxlength="16" placeholder="Zone Name" oninput="saveZoneName()" style="flex:1;">
+            <button class="danger sm" onclick="delZone()">Delete Zone</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <select id="ze-add-ch" style="flex:1;"></select>
+            <button class="primary sm" onclick="addChToZone()">+ Add</button>
+          </div>
+          <div id="ze-members"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: CONTACTS -->
+    <section class="tab" id="tab-contacts">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">DMR Contacts (max 960)</h2>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addContact()">+ Add DMR Contact</button>
+        <button onclick="document.getElementById('csv-contacts-file').click()">Import CSV</button>
+        <button onclick="exportSheet('contacts')">Export CSV</button>
+      </div>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>Index</th><th>Name</th><th>DMR ID</th><th>Type</th><th>Timeslot Override</th><th></th></tr></thead>
+          <tbody id="ct-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB: MDC1200 CONTACTS -->
+    <section class="tab" id="tab-mdc_contacts">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">MDC1200 Contacts (max 64)</h2>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addMdcContact()">+ Add MDC Contact</button>
+        <button onclick="document.getElementById('csv-mdc-contacts-file').click()">Import mdc_contacts.csv</button>
+        <button onclick="exportSheet('mdc_contacts')">Export mdc_contacts.csv</button>
+      </div>
+      <p style="color:var(--muted);margin-top:0;">
+        Separate 4-digit numeric directory (<b>0001–9999</b>, digits only) for the radio's <b>MDC1200 Target Contact Picker</b> and RX Caller ID display. Stored in dedicated codeplug slots <code>961–1024</code> so they stay cleanly separated from DMR Contacts.
+      </p>
+      <div class="tbl-wrap">
+        <table>
+          <thead><tr><th>#</th><th>Contact Name (max 16)</th><th>MDC1200 ID (0001–9999)</th><th></th></tr></thead>
+          <tbody id="mdc-ct-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- TAB: RX GROUP LISTS -->
+    <section class="tab" id="tab-lists">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">RX Group Lists (max 76)</h2>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addList()">+ Add Group List</button>
+        <button onclick="document.getElementById('csv-rxgroups-file').click()">Import CSV</button>
+        <button onclick="exportSheet('rx_groups')">Export CSV</button>
+      </div>
+      <div class="grid2">
+        <div class="card"><h3>Lists</h3><div id="gl-list"></div></div>
+        <div class="card" id="gl-editor" style="display:none;">
+          <div class="row" style="margin-bottom:10px;">
+            <input id="gle-name" maxlength="16" oninput="saveGlName()" style="flex:1;">
+            <button class="danger sm" onclick="delList()">Delete</button>
+          </div>
+          <div class="row" style="margin-bottom:10px;">
+            <select id="gle-add-ct" style="flex:1;"></select>
+            <button class="primary sm" onclick="addCtToList()">+ Add Contact</button>
+          </div>
+          <div id="gle-members"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: APX UI & DISPLAY -->
+    <section class="tab" id="tab-apx_ui">
+      <h2>DM32-APX Display, Clock &amp; RX/TX Indicators</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>Display &amp; Menu</h3>
+          <div class="field"><label>Color Theme</label>
+            <select id="u-theme" onchange="bindUi()">
+              <option value="0">Dark (APX Classic)</option>
+              <option value="1">Light (Daylight)</option>
+              <option value="2">High Contrast</option>
+              <option value="3">Night (Red Screen)</option>
+            </select>
+          </div>
+          <div class="field"><label>Backlight Brightness (10–100%, step 10)</label>
+            <input id="u-bri" type="number" min="10" max="100" step="10" onchange="bindUi()">
+          </div>
+          <div class="field"><label>Low Battery Alert % (0=Off, 10–90%)</label>
+            <input id="u-lowb" type="number" min="0" max="90" step="10" onchange="bindUi()">
+          </div>
+          <div class="toggle"><span>Battery Indicator: APX 4-Seg Icon<small>Off = Percentage readout</small></span><input type="checkbox" id="u-batt" onchange="bindUi()"></div>
+          <div class="toggle"><span>Large Text Menu (6 rows/page, 6 px scrollbar)<small>Applies to Main Hub, Settings, &amp; Channel Settings</small></span><input type="checkbox" id="u-mlarge" onchange="bindUi()"></div>
+          <div class="toggle"><span>Large Text Home Screen<small>Oversized channel &amp; talk target display</small></span><input type="checkbox" id="u-hlarge" onchange="bindUi()"></div>
+        </div>
+        <div class="card">
+          <h3>RX/TX Indicators (V3.2)</h3>
+          <div class="toggle"><span>FM Banner ("Talking" / "Receiving")<small>Red TX / Green RX banner on FM (works on Large Text Home)</small></span><input type="checkbox" id="u-ifm" onchange="bindUi()"></div>
+          <div class="toggle"><span>Icon Bar (Red TX / Green RX)<small>Fills top status bar on any FM or digital mode</small></span><input type="checkbox" id="u-ibar" onchange="bindUi()"></div>
+          <div class="toggle"><span>Titles (Red TX / Green RX)<small>Colors channel name on any FM or digital mode</small></span><input type="checkbox" id="u-itit" onchange="bindUi()"></div>
+          <div class="preview-bar">
+            <span class="pv-pill pv-tx">Talking (White on Red)</span>
+            <span class="pv-pill pv-rx">Receiving / SelCall (White on Green)</span>
+            <span class="pv-pill pv-emg">MDC Emergency (Black on Orange)</span>
+          </div>
+          <h3 style="margin-top:16px;">Clock &amp; Time Zone</h3>
+          <div class="toggle"><span>Auto-Sync Clock from GPS Fix</span><input type="checkbox" id="u-gps" onchange="bindUi()"></div>
+          <div class="toggle"><span>12-Hour Clock Format (AM/PM)<small>Off = 24-Hour military time</small></span><input type="checkbox" id="u-12h" onchange="bindUi()"></div>
+          <div class="field"><label>UTC Offset (-12 to +14, e.g. -8 PST / -7 PDT)</label>
+            <input id="u-tz" type="number" min="-12" max="14" onchange="bindUi()">
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: APX AUDIO -->
+    <section class="tab" id="tab-apx_audio">
+      <h2>DM32-APX Audio &amp; Talk/Listen</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>RX Audio Shaping &amp; Protection</h3>
+          <div class="field"><label>RX Audio Profile</label>
+            <select id="a-prof" onchange="bindAudio()">
+              <option value="0">Default (Flat)</option>
+              <option value="1">Mid Boost (Warm Analog FM-like)</option>
+              <option value="2">Treble Boost (Crisp Clarity)</option>
+              <option value="3">Bass Boost</option>
+            </select>
+          </div>
+          <div class="field"><label>Max Volume Ceiling (AnyTone-style)</label>
+            <select id="a-maxv" onchange="bindAudio()">
+              <option value="0">Level 8 (Full / Loudest)</option>
+              <option value="1">Level 7</option>
+              <option value="2">Level 6</option>
+              <option value="3">Level 5</option>
+              <option value="4">Level 4 (Exposed Speaker)</option>
+              <option value="5">Level 3</option>
+              <option value="6">Level 2</option>
+              <option value="7">Level 1</option>
+              <option value="8">Indoor (Quiet Office)</option>
+              <option value="9">Earpiece (Hearing-Safe Limit)</option>
+            </select>
+          </div>
+          <div class="toggle"><span>RX Audio Leveling<small>Evens out quiet &amp; loud callers on DMR RX</small></span><input type="checkbox" id="a-lvl" onchange="bindAudio()"></div>
+          <div class="toggle"><span>Keep Amp Warm<small>Eliminates K1 speaker mic turn-on pop on RX</small></span><input type="checkbox" id="a-warm" onchange="bindAudio()"></div>
+        </div>
+        <div class="card">
+          <h3>Transmit &amp; Alert Tones</h3>
+          <div class="field"><label>Mic Gain (0–10, recommended 2–3)</label><input id="a-mic" type="number" min="0" max="10" onchange="bindAudio()"></div>
+          <div class="field"><label>Tone Volume (0–100%, step 10)</label><input id="a-tvol" type="number" min="0" max="100" step="10" onchange="bindAudio()"></div>
+          <div class="toggle"><span>Keypad Beeps</span><input type="checkbox" id="a-key" onchange="bindAudio()"></div>
+          <div class="toggle"><span>APX Talk Permit Tones (910 Hz 3-beep)</span><input type="checkbox" id="a-tpt" onchange="bindAudio()"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: IDIOT-PROOF MODE -->
+    <section class="tab" id="tab-apx_idiot">
+      <h2>Idiot-Proof Mode (Loaner Lock)</h2>
+      <div class="card" style="max-width:560px;">
+        <div class="field"><label>4-Digit Unlock PIN (leave blank for unprogrammed)</label>
+          <input id="ip-pin" maxlength="4" pattern="[0-9]{4}" placeholder="e.g. 1234" oninput="bindIdiot()">
+        </div>
+        <div class="toggle"><span>Lock Channel Knob</span><input type="checkbox" id="ip-chan" onchange="bindIdiot()"></div>
+        <div class="toggle"><span>Unlock Side Keys</span><input type="checkbox" id="ip-side" onchange="bindIdiot()"></div>
+        <div class="toggle"><span>Unlock Menu Bar (Up/Down Hotbar)</span><input type="checkbox" id="ip-bar" onchange="bindIdiot()"></div>
+        <div class="toggle"><span>Unlock P1 / P2 Keys</span><input type="checkbox" id="ip-p12" onchange="bindIdiot()"></div>
+        <div class="toggle"><span>Lock Emergency Button</span><input type="checkbox" id="ip-emg" onchange="bindIdiot()"></div>
+      </div>
+    </section>
+
+    <!-- TAB: MDC1200 & QCII -->
+    <section class="tab" id="tab-apx_sig">
+      <h2>MDC1200 &amp; Quick Call II (Two-Tone)</h2>
+      <div class="grid2">
+        <div class="card">
+          <h3>MDC1200 Signaling</h3>
+          <div class="field"><label>FM Signaling Mode</label>
+            <select id="m-mode" onchange="bindSig()">
+              <option value="0">Off</option>
+              <option value="1">MDC1200 Only</option>
+              <option value="2">Quick Call II Only</option>
+              <option value="3">Both (MDC1200 + QCII)</option>
+            </select>
+          </div>
+          <div class="field"><label>Own MDC1200 ID (4-Digit Number, 0001–9999, digits only)</label>
+            <input id="m-id" maxlength="4" inputmode="numeric" pattern="[0-9]{1,4}" style="font-family:monospace;" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,4);bindSig()">
+          </div>
+          <div class="field"><label>PTT ID Timing</label>
+            <select id="m-ptt" onchange="bindSig()">
+              <option value="0">Off</option>
+              <option value="1">Pre-TX (BOT)</option>
+              <option value="2">Post-TX (EOT)</option>
+              <option value="3">Both (BOT + EOT)</option>
+            </select>
+          </div>
+          <div class="field"><label>MDC Emergency Mode</label>
+            <select id="m-emg" onchange="bindSig()">
+              <option value="0">Off</option>
+              <option value="1">Audible</option>
+              <option value="2">Silent</option>
+            </select>
+          </div>
+          <div class="toggle"><span>MDC RX Decode (Display Caller ID)</span><input type="checkbox" id="m-rx" onchange="bindSig()"></div>
+          <div class="toggle"><span>MDC DOS Mute (Mute Data Chirp on RX)</span><input type="checkbox" id="m-dos" onchange="bindSig()"></div>
+          <div class="toggle"><span>Auto-ACK Radio Check &amp; Ring Call Alerts</span><input type="checkbox" id="m-ack" onchange="bindSig()"></div>
+        </div>
+        <div class="card">
+          <h3>Quick Call II (Two-Tone Paging)</h3>
+          <div class="field"><label>Default Tone Timing Preset</label>
+            <select id="q-fmt" onchange="bindSig(true)">
+              <option value="0">1+3s (Motorola Standard)</option>
+              <option value="1">0.4+0.8s (Fast)</option>
+              <option value="2">Long Tone (Group / All-Call)</option>
+            </select>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>Tone A Length (ms)</label><input id="q-ams" type="number" min="100" max="10000" step="100" onchange="bindSig()"></div>
+            <div class="field"><label>Gap Between A &amp; B (ms)</label><input id="q-gms" type="number" min="0" max="5000" step="50" onchange="bindSig()"></div>
+            <div class="field"><label>Tone B Length (ms)</label><input id="q-bms" type="number" min="100" max="10000" step="100" onchange="bindSig()"></div>
+            <div class="field"><label>Long Tone Length (ms)</label><input id="q-lms" type="number" min="500" max="12000" step="250" onchange="bindSig()"></div>
+          </div>
+          <div class="grid3">
+            <div class="field"><label>RX Tone A (Hz)</label><input id="q-rxa" type="number" step="0.1" min="0" max="3500" onchange="bindSig()"></div>
+            <div class="field"><label>RX Tone B (Hz)</label><input id="q-rxb" type="number" step="0.1" min="0" max="3500" onchange="bindSig()"></div>
+            <div class="field"><label>RX Group Tone (Hz)</label><input id="q-rxg" type="number" step="0.1" min="0" max="3500" onchange="bindSig()"></div>
+          </div>
+          <div class="grid2">
+            <div class="field"><label>QCII RX Mode</label>
+              <select id="q-rxm" onchange="bindSig()">
+                <option value="0">Off</option>
+                <option value="1">Alert Only</option>
+                <option value="2">Pager Mute (Unmute on Match)</option>
+              </select>
+            </div>
+            <div class="field"><label>Pager Auto-Reset</label>
+              <select id="q-rst" onchange="bindSig()">
+                <option value="0">Manual</option>
+                <option value="1">15 seconds</option>
+                <option value="2">30 seconds</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB: QCII PRESETS 1-9 -->
+    <section class="tab" id="tab-apx_presets">
+      <div class="row" style="margin-bottom:10px;">
+        <h2 style="margin:0;">QCII Dispatch Presets (Keys 1–9; Key 0 = Add Preset)</h2>
+        <span class="spacer"></span>
+        <button class="primary" onclick="addQciiPreset()">+ Add Preset (up to 9)</button>
+      </div>
+      <p style="color:var(--muted);margin-top:0;">
+        In <b>Tools → Dispatch → QCII Pager</b>, keys <b>1–9</b> transmit the rows below, <b>*</b> opens a preset's settings, and key <b>0</b> opens <b>+ Add a preset</b>.
+      </p>
+      <div class="tbl-wrap" style="max-height:520px;">
+        <table>
+          <thead>
+            <tr><th>Key</th><th>Preset Name (max 11)</th><th>Format</th><th>Tone 1 (Hz)</th><th>Tone 1 (ms)</th><th>Tone 2 (Hz)</th><th>Tone 2 (ms)</th><th>Gap (ms)</th><th></th></tr>
+          </thead>
+          <tbody id="qp-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+let M = null;
+let selChIdx = -1;
+let selZnIdx = -1;
+let selGlIdx = -1;
+let saveTimer = null;
+
+function applyTheme(t) {
+  const light = t === 'light';
+  if (light) document.documentElement.setAttribute('data-theme', 'light');
+  else document.documentElement.removeAttribute('data-theme');
+  const btn = document.getElementById('theme-btn');
+  if (btn) btn.textContent = light ? '🌙 Dark' : '☀ Light';
+}
+function toggleTheme() {
+  const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+  try { localStorage.setItem('dm32_cps_theme', next); } catch (e) {}
+  applyTheme(next);
+}
+try { applyTheme(localStorage.getItem('dm32_cps_theme') || 'dark'); } catch (e) {}
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(t._tm);
+  t._tm = setTimeout(() => t.style.display = 'none', 2800);
+}
+
+function log(msg) {
+  const b = document.getElementById('log-box');
+  const ts = new Date().toLocaleTimeString();
+  b.textContent = `[${ts}] ${msg}\n` + b.textContent;
+}
+
+function scheduleSync() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await fetch('/api/model', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(M) });
+  }, 250);
+}
+
+document.querySelectorAll('.nav-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+async function refreshPorts() {
+  const r = await fetch('/api/ports').then(x => x.json());
+  const sel = document.getElementById('port-select');
+  sel.innerHTML = '';
+  if (!r.ports.length) {
+    sel.innerHTML = '<option value="">(No USB serial port found)</option>';
+  } else {
+    r.ports.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p; o.textContent = p;
+      sel.appendChild(o);
+    });
+  }
+}
+
+async function loadModel() {
+  const r = await fetch('/api/model').then(x => x.json());
+  M = r.model;
+  document.getElementById('source-tag').textContent = r.source;
+  renderAll();
+}
+
+function updateCounts() {
+  const c = M.channels.length, z = M.zones.length, ct = M.contacts.length, mc = (M.mdc_contacts || []).length, gl = M.lists.length;
+  document.getElementById('cnt-ch').textContent = c;
+  document.getElementById('cnt-zn').textContent = z;
+  document.getElementById('cnt-ct').textContent = ct;
+  document.getElementById('cnt-mdc').textContent = mc;
+  document.getElementById('cnt-gl').textContent = gl;
+  document.getElementById('st-ch').textContent = c;
+  document.getElementById('st-zn').textContent = z;
+  document.getElementById('st-ct').textContent = ct;
+  document.getElementById('st-mdc').textContent = mc;
+  document.getElementById('st-gl').textContent = gl;
+}
+
+function renderAll() {
+  updateCounts();
+  // General
+  const g = M.general;
+  document.getElementById('g-callsign').value = g.callsign || '';
+  document.getElementById('g-dmrid').value = g.dmr_id || 0;
+  document.getElementById('g-boot1').value = g.boot_line1 || '';
+  document.getElementById('g-boot2').value = g.boot_line2 || '';
+  document.getElementById('g-ars').value = g.ars_server || 0;
+  document.getElementById('g-ipgw').value = g.ip_gateway || 0;
+  document.getElementById('g-t-end').checked = !!g.call_end_tone;
+  document.getElementById('g-t-tot').checked = !!g.tot_warn_tone;
+  document.getElementById('g-t-batt').checked = !!g.battery_tone;
+  document.getElementById('g-t-deny').checked = !!g.tx_deny_tone;
+  // APX UI
+  const u = M.apx_ui;
+  document.getElementById('u-theme').value = u.theme ?? 0;
+  document.getElementById('u-bri').value = u.brightness ?? 80;
+  document.getElementById('u-lowb').value = u.low_batt_pct ?? 20;
+  document.getElementById('u-batt').checked = !!u.batt_icon_only;
+  document.getElementById('u-mlarge').checked = !!u.menu_large;
+  document.getElementById('u-hlarge').checked = !!u.home_large_text;
+  document.getElementById('u-ifm').checked = !!u.ind_fm_banner;
+  document.getElementById('u-ibar').checked = !!u.ind_icon_bar;
+  document.getElementById('u-itit').checked = !!u.ind_titles;
+  document.getElementById('u-gps').checked = !!u.dt_gps_fix;
+  document.getElementById('u-12h').checked = !!u.dt_12h;
+  document.getElementById('u-tz').value = u.dt_tz_offset ?? -8;
+  // Audio
+  const a = M.apx_audio;
+  document.getElementById('a-prof').value = a.rx_profile ?? 0;
+  document.getElementById('a-maxv').value = a.max_vol_att ?? 0;
+  document.getElementById('a-lvl').checked = !!a.rx_leveling;
+  document.getElementById('a-warm').checked = !!a.keep_amp_warm;
+  document.getElementById('a-mic').value = a.mic_gain ?? 3;
+  document.getElementById('a-tvol').value = a.tone_volume ?? 60;
+  document.getElementById('a-key').checked = !!a.key_tones;
+  document.getElementById('a-tpt').checked = !!a.talk_permit;
+  // Idiot-Proof
+  const ip = M.apx_idiot;
+  document.getElementById('ip-pin').value = ip.pin || '';
+  document.getElementById('ip-chan').checked = !!ip.lock_chan;
+  document.getElementById('ip-side').checked = !!ip.unlock_side;
+  document.getElementById('ip-bar').checked = !!ip.unlock_menubar;
+  document.getElementById('ip-p12').checked = !!ip.unlock_p1p2;
+  document.getElementById('ip-emg').checked = !!ip.lock_emerg;
+  // MDC + QCII
+  const m = M.apx_mdc, q = M.apx_qcii;
+  document.getElementById('m-mode').value = m.fm_sig_mode ?? 0;
+  document.getElementById('m-id').value = m.own_id || '1001';
+  document.getElementById('m-ptt').value = m.ptt_id ?? 0;
+  document.getElementById('m-emg').value = m.emg_mode ?? 0;
+  document.getElementById('m-rx').checked = !!m.rx_decode;
+  document.getElementById('m-dos').checked = !!m.dos_mute;
+  document.getElementById('m-ack').checked = !!m.respond;
+  document.getElementById('q-fmt').value = q.fmt ?? 0;
+  document.getElementById('q-ams').value = q.a_ms ?? 1000;
+  document.getElementById('q-gms').value = q.gap_ms ?? 0;
+  document.getElementById('q-bms').value = q.b_ms ?? 3000;
+  document.getElementById('q-lms').value = q.long_ms ?? 4000;
+  document.getElementById('q-rxa').value = q.rx_a_hz ?? 600.9;
+  document.getElementById('q-rxb').value = q.rx_b_hz ?? 928.1;
+  document.getElementById('q-rxg').value = q.rx_grp_hz ?? 1006.9;
+  document.getElementById('q-rxm').value = q.rx_mode ?? 0;
+  document.getElementById('q-rst').value = q.reset ?? 0;
+
+  renderChannels();
+  renderContacts();
+  renderMdcContacts();
+  renderLists();
+  renderZones();
+  renderQciiPresets();
+}
+
+function bindGen() {
+  const g = M.general;
+  g.callsign = document.getElementById('g-callsign').value;
+  g.dmr_id = parseInt(document.getElementById('g-dmrid').value || '0', 10);
+  g.boot_line1 = document.getElementById('g-boot1').value;
+  g.boot_line2 = document.getElementById('g-boot2').value;
+  g.ars_server = parseInt(document.getElementById('g-ars').value || '0', 10);
+  g.ip_gateway = parseInt(document.getElementById('g-ipgw').value || '0', 10);
+  g.call_end_tone = document.getElementById('g-t-end').checked;
+  g.tot_warn_tone = document.getElementById('g-t-tot').checked;
+  g.battery_tone = document.getElementById('g-t-batt').checked;
+  g.tx_deny_tone = document.getElementById('g-t-deny').checked;
+  scheduleSync();
+}
+
+function bindUi() {
+  const u = M.apx_ui;
+  u.theme = parseInt(document.getElementById('u-theme').value, 10);
+  u.brightness = parseInt(document.getElementById('u-bri').value || '80', 10);
+  u.low_batt_pct = parseInt(document.getElementById('u-lowb').value || '0', 10);
+  u.batt_icon_only = document.getElementById('u-batt').checked;
+  u.menu_large = document.getElementById('u-mlarge').checked;
+  u.home_large_text = document.getElementById('u-hlarge').checked;
+  u.ind_fm_banner = document.getElementById('u-ifm').checked;
+  u.ind_icon_bar = document.getElementById('u-ibar').checked;
+  u.ind_titles = document.getElementById('u-itit').checked;
+  u.dt_gps_fix = document.getElementById('u-gps').checked;
+  u.dt_12h = document.getElementById('u-12h').checked;
+  u.dt_tz_offset = parseInt(document.getElementById('u-tz').value || '0', 10);
+  scheduleSync();
+}
+
+function bindAudio() {
+  const a = M.apx_audio;
+  a.rx_profile = parseInt(document.getElementById('a-prof').value, 10);
+  a.max_vol_att = parseInt(document.getElementById('a-maxv').value, 10);
+  a.rx_leveling = document.getElementById('a-lvl').checked;
+  a.keep_amp_warm = document.getElementById('a-warm').checked;
+  a.mic_gain = parseInt(document.getElementById('a-mic').value || '3', 10);
+  a.tone_volume = parseInt(document.getElementById('a-tvol').value || '60', 10);
+  a.key_tones = document.getElementById('a-key').checked;
+  a.talk_permit = document.getElementById('a-tpt').checked;
+  scheduleSync();
+}
+
+function bindIdiot() {
+  const ip = M.apx_idiot;
+  ip.pin = document.getElementById('ip-pin').value.replace(/[^0-9]/g, '').slice(0, 4);
+  ip.lock_chan = document.getElementById('ip-chan').checked;
+  ip.unlock_side = document.getElementById('ip-side').checked;
+  ip.unlock_menubar = document.getElementById('ip-bar').checked;
+  ip.unlock_p1p2 = document.getElementById('ip-p12').checked;
+  ip.lock_emerg = document.getElementById('ip-emg').checked;
+  scheduleSync();
+}
+
+function bindSig(fmtChanged) {
+  const m = M.apx_mdc, q = M.apx_qcii;
+  m.fm_sig_mode = parseInt(document.getElementById('m-mode').value, 10);
+  m.own_id = document.getElementById('m-id').value.replace(/[^0-9]/g, '').slice(0, 4);
+  m.ptt_id = parseInt(document.getElementById('m-ptt').value, 10);
+  m.emg_mode = parseInt(document.getElementById('m-emg').value, 10);
+  m.rx_decode = document.getElementById('m-rx').checked;
+  m.dos_mute = document.getElementById('m-dos').checked;
+  m.respond = document.getElementById('m-ack').checked;
+
+  q.fmt = parseInt(document.getElementById('q-fmt').value, 10);
+  if (fmtChanged) {
+    if (q.fmt === 0) { document.getElementById('q-ams').value = 1000; document.getElementById('q-gms').value = 0; document.getElementById('q-bms').value = 3000; }
+    if (q.fmt === 1) { document.getElementById('q-ams').value = 400; document.getElementById('q-gms').value = 0; document.getElementById('q-bms').value = 800; }
+  }
+  q.a_ms = parseInt(document.getElementById('q-ams').value || '1000', 10);
+  q.gap_ms = parseInt(document.getElementById('q-gms').value || '0', 10);
+  q.b_ms = parseInt(document.getElementById('q-bms').value || '3000', 10);
+  q.long_ms = parseInt(document.getElementById('q-lms').value || '4000', 10);
+  q.rx_a_hz = parseFloat(document.getElementById('q-rxa').value || '0');
+  q.rx_b_hz = parseFloat(document.getElementById('q-rxb').value || '0');
+  q.rx_grp_hz = parseFloat(document.getElementById('q-rxg').value || '0');
+  q.rx_mode = parseInt(document.getElementById('q-rxm').value, 10);
+  q.reset = parseInt(document.getElementById('q-rst').value, 10);
+  scheduleSync();
+}
+
+// ---------- Channels ----------
+function contactName(idx) {
+  const c = M.contacts.find(x => x.index === idx);
+  return c ? `${c.name} (${c.id})` : (idx ? `#${idx}` : '—');
+}
+
+function renderChannels() {
+  const q = (document.getElementById('ch-search').value || '').toLowerCase();
+  const flt = document.getElementById('ch-filter').value;
+  const tb = document.getElementById('ch-tbody');
+  tb.innerHTML = '';
+  M.channels.forEach((ch, idx) => {
+    if (flt !== 'ALL' && ch.mode !== flt) return;
+    if (q && !ch.name.toLowerCase().includes(q) && !String(ch.rx_mhz).includes(q)) return;
+    const tr = document.createElement('tr');
+    if (idx === selChIdx) tr.className = 'selected';
+    const flags = [ch.rx_only ? 'RXO' : '', ch.dmo ? 'DMO' : '', ch.scan_skip ? 'SKIP' : ''].filter(Boolean).join(' ');
+    tr.innerHTML = `<td>${ch.number}</td><td><b>${ch.name}</b></td><td>${ch.mode}</td><td>${Number(ch.rx_mhz).toFixed(5)}</td><td>${Number(ch.tx_mhz).toFixed(5)}</td><td>${ch.bw}</td><td>${ch.rx_tone}</td><td>${ch.tx_tone}</td><td>${ch.mode==='DMR'?`CC${ch.color_code} TS${ch.timeslot}`:'—'}</td><td>${ch.mode==='DMR'?contactName(ch.contact):'—'}</td><td>${flags}</td>`;
+    tr.onclick = () => selectChannel(idx);
+    tb.appendChild(tr);
+  });
+  updateCounts();
+}
+
+function selectChannel(idx) {
+  selChIdx = idx;
+  renderChannels();
+  const ed = document.getElementById('ch-editor');
+  if (idx < 0 || idx >= M.channels.length) { ed.style.display = 'none'; return; }
+  ed.style.display = 'block';
+  const ch = M.channels[idx];
+  document.getElementById('ce-num-lbl').textContent = ch.number;
+  document.getElementById('ce-num').value = ch.number;
+  document.getElementById('ce-name').value = ch.name;
+  document.getElementById('ce-mode').value = ch.mode;
+  document.getElementById('ce-rx').value = ch.rx_mhz;
+  document.getElementById('ce-tx').value = ch.tx_mhz;
+  document.getElementById('ce-bw').value = ch.bw;
+  document.getElementById('ce-pwr').value = ch.power;
+  document.getElementById('ce-rxt').value = ch.rx_tone;
+  document.getElementById('ce-txt').value = ch.tx_tone;
+  document.getElementById('ce-tot').value = ch.tot_s;
+  document.getElementById('ce-cc').value = ch.color_code;
+  document.getElementById('ce-ts').value = ch.timeslot;
+  document.getElementById('ce-id').value = ch.dmr_id || 0;
+  document.getElementById('ce-rxo').checked = !!ch.rx_only;
+  document.getElementById('ce-dmo').checked = !!ch.dmo;
+  document.getElementById('ce-skip').checked = !!ch.scan_skip;
+  document.getElementById('ce-vox').checked = !!ch.vox;
+  document.getElementById('ce-nobeep').checked = !!ch.no_beep;
+  document.getElementById('ce-noeco').checked = !!ch.no_eco;
+  document.getElementById('ce-burst').checked = !!ch.tone_burst;
+  document.getElementById('ce-a1').checked = !!ch.alias_ts1;
+  document.getElementById('ce-a2').checked = !!ch.alias_ts2;
+
+  const ctSel = document.getElementById('ce-ct');
+  ctSel.innerHTML = '<option value="0">(None)</option>' + M.contacts.map(c => `<option value="${c.index}">${c.index}: ${c.name} (${c.id})</option>`).join('');
+  ctSel.value = ch.contact || 0;
+
+  const glSel = document.getElementById('ce-gl');
+  glSel.innerHTML = '<option value="0">(None)</option>' + M.lists.map(l => `<option value="${l.index}">${l.index}: ${l.name}</option>`).join('');
+  glSel.value = ch.listen_list || 0;
+}
+
+function saveChEdit() {
+  if (selChIdx < 0 || selChIdx >= M.channels.length) return;
+  const ch = M.channels[selChIdx];
+  ch.number = parseInt(document.getElementById('ce-num').value || '1', 10);
+  ch.name = document.getElementById('ce-name').value;
+  ch.mode = document.getElementById('ce-mode').value;
+  ch.rx_mhz = parseFloat(document.getElementById('ce-rx').value || '446');
+  ch.tx_mhz = parseFloat(document.getElementById('ce-tx').value || '446');
+  ch.bw = document.getElementById('ce-bw').value;
+  ch.power = parseInt(document.getElementById('ce-pwr').value || '0', 10);
+  ch.rx_tone = document.getElementById('ce-rxt').value || 'None';
+  ch.tx_tone = document.getElementById('ce-txt').value || 'None';
+  ch.tot_s = parseInt(document.getElementById('ce-tot').value || '0', 10);
+  ch.color_code = parseInt(document.getElementById('ce-cc').value || '1', 10);
+  ch.timeslot = parseInt(document.getElementById('ce-ts').value || '1', 10);
+  ch.contact = parseInt(document.getElementById('ce-ct').value || '0', 10);
+  ch.listen_list = parseInt(document.getElementById('ce-gl').value || '0', 10);
+  ch.dmr_id = parseInt(document.getElementById('ce-id').value || '0', 10);
+  ch.rx_only = document.getElementById('ce-rxo').checked;
+  ch.dmo = document.getElementById('ce-dmo').checked;
+  ch.scan_skip = document.getElementById('ce-skip').checked;
+  ch.vox = document.getElementById('ce-vox').checked;
+  ch.no_beep = document.getElementById('ce-nobeep').checked;
+  ch.no_eco = document.getElementById('ce-noeco').checked;
+  ch.tone_burst = document.getElementById('ce-burst').checked;
+  ch.alias_ts1 = document.getElementById('ce-a1').checked;
+  ch.alias_ts2 = document.getElementById('ce-a2').checked;
+  document.getElementById('ce-num-lbl').textContent = ch.number;
+  renderChannels();
+  scheduleSync();
+}
+
+function nextFreeChNum() {
+  const used = new Set(M.channels.map(c => c.number));
+  for (let i = 1; i <= 1024; i++) if (!used.has(i)) return i;
+  return 1024;
+}
+
+function addChannel() {
+  const num = nextFreeChNum();
+  M.channels.push({
+    number: num, name: `Channel ${num}`, mode: 'FM', rx_mhz: 462.5625, tx_mhz: 462.5625,
+    bw: '12.5k', power: 0, rx_tone: 'None', tx_tone: 'None', rx_only: false, scan_skip: false,
+    vox: false, tot_s: 60, color_code: 1, timeslot: 1, contact: 0, listen_list: 0, dmr_id: 0,
+    dmo: false, no_beep: false, no_eco: false, tone_burst: false, alias_ts1: false, alias_ts2: false
+  });
+  selectChannel(M.channels.length - 1);
+  scheduleSync();
+}
+
+function dupChannel() {
+  if (selChIdx < 0) return toast('Select a channel first');
+  const copy = JSON.parse(JSON.stringify(M.channels[selChIdx]));
+  copy.number = nextFreeChNum();
+  copy.name = (copy.name + ' 2').slice(0, 16);
+  M.channels.push(copy);
+  selectChannel(M.channels.length - 1);
+  scheduleSync();
+}
+
+function delChannel() {
+  if (selChIdx < 0) return toast('Select a channel first');
+  M.channels.splice(selChIdx, 1);
+  selChIdx = -1;
+  selectChannel(-1);
+  scheduleSync();
+}
+
+// ---------- DMR Contacts ----------
+function renderContacts() {
+  const tb = document.getElementById('ct-tbody');
+  tb.innerHTML = '';
+  M.contacts.forEach((c, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${c.index}</td>
+      <td><input class="inline-name" maxlength="16" value="${c.name}" oninput="M.contacts[${idx}].name=this.value;scheduleSync()"></td>
+      <td><input class="inline-input" type="number" min="1" max="16777215" value="${c.id}" onchange="M.contacts[${idx}].id=parseInt(this.value||'1',10);scheduleSync()"></td>
+      <td><select onchange="M.contacts[${idx}].type=this.value;scheduleSync()">
+        <option ${c.type==='Group'?'selected':''}>Group</option>
+        <option ${c.type==='Private'?'selected':''}>Private</option>
+        <option ${c.type==='All Call'?'selected':''}>All Call</option>
+      </select></td>
+      <td><select onchange="M.contacts[${idx}].timeslot=parseInt(this.value,10);scheduleSync()">
+        <option value="0" ${c.timeslot===0?'selected':''}>Channel's</option>
+        <option value="1" ${c.timeslot===1?'selected':''}>TS 1</option>
+        <option value="2" ${c.timeslot===2?'selected':''}>TS 2</option>
+      </select></td>
+      <td><button class="danger sm" onclick="M.contacts.splice(${idx},1);renderContacts();scheduleSync()">✕</button></td>`;
+    tb.appendChild(tr);
+  });
+  updateCounts();
+}
+
+function addContact() {
+  const used = new Set(M.contacts.map(c => c.index));
+  let idx = 1; while (used.has(idx) && idx <= 960) idx++;
+  M.contacts.push({ index: idx, name: `Contact ${idx}`, id: 10000 + idx, type: 'Group', timeslot: 0 });
+  renderContacts();
+  scheduleSync();
+}
+
+// ---------- MDC1200 Contacts ----------
+function renderMdcContacts() {
+  if (!M.mdc_contacts) M.mdc_contacts = [];
+  const tb = document.getElementById('mdc-ct-tbody');
+  tb.innerHTML = '';
+  M.mdc_contacts.forEach((c, idx) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td>${idx + 1}</td>
+      <td><input class="inline-name" maxlength="16" value="${c.name}" oninput="M.mdc_contacts[${idx}].name=this.value;scheduleSync()"></td>
+      <td><input class="inline-input" maxlength="4" value="${c.id}" onchange="let d=this.value.replace(/\\D/g,'').slice(0,4);let n=Math.max(1,Math.min(9999,parseInt(d||'1001',10)));this.value=String(n).padStart(4,'0');M.mdc_contacts[${idx}].id=this.value;scheduleSync()"></td>
+      <td><button class="danger sm" onclick="M.mdc_contacts.splice(${idx},1);renderMdcContacts();scheduleSync()">✕</button></td>`;
+    tb.appendChild(tr);
+  });
+  updateCounts();
+}
+
+function addMdcContact() {
+  if (!M.mdc_contacts) M.mdc_contacts = [];
+  if (M.mdc_contacts.length >= 64) { log('Max 64 MDC1200 contacts reached.'); return; }
+  const nextId = Math.min(9999, 1001 + M.mdc_contacts.length);
+  M.mdc_contacts.push({ name: `Unit ${M.mdc_contacts.length + 1}`, id: String(nextId).padStart(4, '0') });
+  renderMdcContacts();
+  scheduleSync();
+}
+
+// ---------- RX Group Lists ----------
+function renderLists() {
+  const box = document.getElementById('gl-list');
+  box.innerHTML = '';
+  M.lists.forEach((l, idx) => {
+    const b = document.createElement('button');
+    b.className = 'nav-btn' + (idx === selGlIdx ? ' active' : '');
+    b.innerHTML = `<span>${l.index}. ${l.name}</span><span class="pill">${l.contacts.length}</span>`;
+    b.onclick = () => { selGlIdx = idx; renderLists(); };
+    box.appendChild(b);
+  });
+  const ed = document.getElementById('gl-editor');
+  if (selGlIdx < 0 || selGlIdx >= M.lists.length) { ed.style.display = 'none'; updateCounts(); return; }
+  ed.style.display = 'block';
+  const l = M.lists[selGlIdx];
+  document.getElementById('gle-name').value = l.name;
+  document.getElementById('gle-add-ct').innerHTML = M.contacts.map(c => `<option value="${c.index}">${c.index}: ${c.name} (${c.id})</option>`).join('');
+  document.getElementById('gle-members').innerHTML = l.contacts.map((cid, k) =>
+    `<span class="chip">${contactName(cid)} <button onclick="M.lists[${selGlIdx}].contacts.splice(${k},1);renderLists();scheduleSync()">×</button></span>`
+  ).join('') || '<span style="color:var(--muted)">No contacts in list</span>';
+  updateCounts();
+}
+function addList() {
+  const used = new Set(M.lists.map(l => l.index));
+  let idx = 1; while (used.has(idx) && idx <= 76) idx++;
+  M.lists.push({ index: idx, name: `List ${idx}`, contacts: [] });
+  selGlIdx = M.lists.length - 1;
+  renderLists(); scheduleSync();
+}
+function saveGlName() { M.lists[selGlIdx].name = document.getElementById('gle-name').value; renderLists(); scheduleSync(); }
+function addCtToList() {
+  const cid = parseInt(document.getElementById('gle-add-ct').value || '0', 10);
+  if (cid && !M.lists[selGlIdx].contacts.includes(cid)) { M.lists[selGlIdx].contacts.push(cid); renderLists(); scheduleSync(); }
+}
+function delList() { M.lists.splice(selGlIdx, 1); selGlIdx = -1; renderLists(); scheduleSync(); }
+
+// ---------- Zones ----------
+function chLabel(num) {
+  const ch = M.channels.find(c => c.number === num);
+  return ch ? `#${num} ${ch.name} (${ch.mode})` : `#${num}`;
+}
+function renderZones() {
+  const box = document.getElementById('zn-list');
+  box.innerHTML = '';
+  M.zones.forEach((z, idx) => {
+    const b = document.createElement('button');
+    b.className = 'nav-btn' + (idx === selZnIdx ? ' active' : '');
+    b.innerHTML = `<span>${idx+1}. ${z.name}</span><span class="pill">${z.channels.length} ch</span>`;
+    b.onclick = () => { selZnIdx = idx; renderZones(); };
+    box.appendChild(b);
+  });
+  const ed = document.getElementById('zn-editor');
+  if (selZnIdx < 0 || selZnIdx >= M.zones.length) { ed.style.display = 'none'; updateCounts(); return; }
+  ed.style.display = 'block';
+  const z = M.zones[selZnIdx];
+  document.getElementById('ze-name').value = z.name;
+  document.getElementById('ze-add-ch').innerHTML = M.channels.map(c => `<option value="${c.number}">#${c.number} ${c.name} (${c.mode})</option>`).join('');
+  document.getElementById('ze-members').innerHTML = z.channels.map((num, k) =>
+    `<div class="toggle"><span>${k+1}. ${chLabel(num)}</span><span class="row">
+      <button class="sm" onclick="moveZoneCh(${k},-1)">↑</button>
+      <button class="sm" onclick="moveZoneCh(${k},1)">↓</button>
+      <button class="danger sm" onclick="M.zones[${selZnIdx}].channels.splice(${k},1);renderZones();scheduleSync()">✕</button>
+    </span></div>`
+  ).join('') || '<span style="color:var(--muted)">No channels in zone</span>';
+  updateCounts();
+}
+function addZone() { M.zones.push({ name: `Zone ${M.zones.length + 1}`, channels: [] }); selZnIdx = M.zones.length - 1; renderZones(); scheduleSync(); }
+function saveZoneName() { M.zones[selZnIdx].name = document.getElementById('ze-name').value; renderZones(); scheduleSync(); }
+function addChToZone() {
+  const num = parseInt(document.getElementById('ze-add-ch').value || '0', 10);
+  if (num) { M.zones[selZnIdx].channels.push(num); renderZones(); scheduleSync(); }
+}
+function moveZoneCh(k, dir) {
+  const arr = M.zones[selZnIdx].channels;
+  const nk = k + dir;
+  if (nk < 0 || nk >= arr.length) return;
+  [arr[k], arr[nk]] = [arr[nk], arr[k]];
+  renderZones(); scheduleSync();
+}
+function delZone() { M.zones.splice(selZnIdx, 1); selZnIdx = -1; renderZones(); scheduleSync(); }
+
+// ---------- QCII Presets 1-9 ----------
+function addQciiPreset() {
+  if (M.apx_qcii_presets.length >= 9) return toast('Max 9 presets (Keys 1–9)');
+  M.apx_qcii_presets.push({
+    name: `Preset ${M.apx_qcii_presets.length + 1}`, tone_a_hz: 600.9, tone_b_hz: 928.1,
+    a_ms: 1000, gap_ms: 0, b_ms: 3000, long_ms: 4000, fmt: 0
+  });
+  renderQciiPresets(); scheduleSync();
+}
+
+function renderQciiPresets() {
+  const tb = document.getElementById('qp-tbody');
+  tb.innerHTML = '';
+  M.apx_qcii_presets.slice(0, 9).forEach((p, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td><b>Key ${i + 1}</b></td>
+      <td><input class="inline-name" maxlength="11" value="${p.name}" oninput="M.apx_qcii_presets[${i}].name=this.value;scheduleSync()"></td>
+      <td><select onchange="M.apx_qcii_presets[${i}].fmt=parseInt(this.value,10);scheduleSync()">
+        <option value="0" ${p.fmt===0?'selected':''}>1/2 (Two-Tone)</option>
+        <option value="1" ${p.fmt===1?'selected':''}>Long 1</option>
+        <option value="2" ${p.fmt===2?'selected':''}>Long 2</option>
+      </select></td>
+      <td><input class="inline-input" type="number" step="0.1" value="${p.tone_a_hz}" onchange="M.apx_qcii_presets[${i}].tone_a_hz=parseFloat(this.value||'0');scheduleSync()"></td>
+      <td><input class="inline-input" type="number" step="100" value="${p.a_ms}" onchange="M.apx_qcii_presets[${i}].a_ms=parseInt(this.value||'1000',10);scheduleSync()"></td>
+      <td><input class="inline-input" type="number" step="0.1" value="${p.tone_b_hz}" onchange="M.apx_qcii_presets[${i}].tone_b_hz=parseFloat(this.value||'0');scheduleSync()"></td>
+      <td><input class="inline-input" type="number" step="100" value="${p.b_ms}" onchange="M.apx_qcii_presets[${i}].b_ms=parseInt(this.value||'3000',10);scheduleSync()"></td>
+      <td><input class="inline-input" type="number" step="50" value="${p.gap_ms}" onchange="M.apx_qcii_presets[${i}].gap_ms=parseInt(this.value||'0',10);scheduleSync()"></td>
+      <td><button class="danger sm" onclick="M.apx_qcii_presets.splice(${i},1);renderQciiPresets();scheduleSync()">✕</button></td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(M, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'dm32_apx_codeplug.json'; a.click();
+}
+function downloadStandalone() {
+  window.location = '/api/download/standalone';
+}
+
+// ---------- File & Radio Actions ----------
+async function downloadBin() {
+  await fetch('/api/model', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(M) });
+  window.location = '/api/export/bin';
+  log('Exported dm32_apx_codeplug.bin (with RFKV DM32-APX settings).');
+}
+
+async function uploadBin(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const buf = await f.arrayBuffer();
+  const r = await fetch('/api/import/bin', { method:'POST', body: buf }).then(x => x.json());
+  inp.value = '';
+  if (!r.ok) { toast('Import failed: ' + r.error); log('ERR: ' + r.error); return; }
+  M = r.model;
+  document.getElementById('source-tag').textContent = r.source;
+  selChIdx = selZnIdx = selGlIdx = -1;
+  renderAll();
+  toast('Loaded .bin codeplug!');
+  log(`Imported ${f.name}: ${M.channels.length} channels, ${M.zones.length} zones, ${M.contacts.length} contacts.`);
+}
+
+async function uploadJson(inp) {
+  const f = inp.files[0]; if (!f) return;
+  const txt = await f.text();
+  const r = await fetch('/api/import/json', { method:'POST', body: txt }).then(x => x.json());
+  inp.value = '';
+  if (!r.ok) { toast('JSON import failed: ' + r.error); return; }
+  M = r.model;
+  document.getElementById('source-tag').textContent = r.source;
+  renderAll();
+  toast('Loaded JSON project!');
+}
+
+async function exportSheet(kind) {
+  await fetch('/api/model', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(M) });
+  window.location = '/api/export/csv/' + kind;
+  log(`Exported dm32_apx_${kind}.csv`);
+}
+
+async function uploadSheet(kind, inp) {
+  const f = inp.files[0]; if (!f) return;
+  const txt = await f.text();
+  const r = await fetch('/api/import/csv/' + kind, { method:'POST', body: txt }).then(x => x.json());
+  inp.value = '';
+  if (!r.ok) { toast(`CSV import failed: ${r.error}`); log('ERR: ' + r.error); return; }
+  M = r.model;
+  selChIdx = selZnIdx = selGlIdx = -1;
+  renderAll();
+  toast(`Imported ${r.count} rows into ${kind}!`);
+  log(`Imported ${r.count} rows from ${f.name} into ${kind}.`);
+}
+
+async function newCodeplug() {
+  if (!confirm('Reset to a blank starter DM32-APX codeplug?')) return;
+  const r = await fetch('/api/new', { method:'POST' }).then(x => x.json());
+  M = r.model;
+  document.getElementById('source-tag').textContent = r.source;
+  selChIdx = selZnIdx = selGlIdx = -1;
+  renderAll();
+  toast('Created new starter codeplug');
+}
+
+async function radioInfo() {
+  const port = document.getElementById('port-select').value;
+  if (!port) return toast('No serial port selected');
+  log(`Querying radio info on ${port}…`);
+  const r = await fetch('/api/radio/info', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ port }) }).then(x => x.json());
+  log(r.output || r.error || 'No response');
+  toast(r.ok ? 'Radio responded!' : 'Radio info failed');
+}
+
+async function readFromRadio() {
+  const port = document.getElementById('port-select').value;
+  if (!port) return toast('Select a serial port first');
+  toast('Reading codeplug from DM-32UV…');
+  log(`Reading codeplug from ${port} (--offset 0x700000 --board dm32)…`);
+  const r = await fetch('/api/radio/read', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ port }) }).then(x => x.json());
+  if (!r.ok) { toast('Read failed'); log('ERR: ' + r.error); return; }
+  M = r.model;
+  document.getElementById('source-tag').textContent = r.source;
+  selChIdx = selZnIdx = selGlIdx = -1;
+  renderAll();
+  toast('Read from radio complete!');
+  log(r.output || 'Read complete.');
+}
+
+async function writeToRadio() {
+  const port = document.getElementById('port-select').value;
+  if (!port) return toast('Select a serial port first');
+  if (!confirm(`Write codeplug + DM32-APX settings to DM-32UV on ${port}?`)) return;
+  toast('Writing codeplug to DM-32UV…');
+  log(`Writing codeplug + RFKV to ${port} (--offset 0x700000 --board dm32)…`);
+  const r = await fetch('/api/radio/write', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ port, model: M }) }).then(x => x.json());
+  if (!r.ok) { toast('Write failed'); log('ERR: ' + (r.error || r.output)); return; }
+  toast('Write complete! Radio rebooting…');
+  log(r.output || 'Write complete.');
+}
+
+refreshPorts();
+loadModel();
+</script>
+</body>
+</html>
