@@ -7208,8 +7208,8 @@ static int16_t fmsig_rx_buf[256];
 
 static uint8_t fmsig_tx_level(const radio_sm_t *sm)
 {
-	// Equal-amplitude coherent MSK: 50 (25 kHz Wide, ~3.2 kHz peak) / 36 (12.5 kHz Narrow, ~2.2 kHz peak)
-	return sm->view.ch.bw == RADIO_BW_25K ? 50u : 36u;
+	// Equal-amplitude coherent MSK: 46 (25 kHz Wide, ~3.0 kHz peak) / 28 (12.5 kHz Narrow, ~1.8 kHz peak, zero limiter clip)
+	return sm->view.ch.bw == RADIO_BW_25K ? 46u : 28u;
 }
 
 static size_t fmsig_mdc_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)
@@ -7579,6 +7579,8 @@ static void fmsig_rx_poll(radio_sm_t *sm, uint32_t now_ms)
 				fm_sig_rx_record(pkt.op, pkt.arg, disp_id, now_ms);
 				if (pkt.op == MDC_OP_STUN && pkt.id == c->mdc_own_id)
 					c->mdc_stunned = (pkt.arg != MDC_ARG_REVIVE);
+				if (pkt.op == MDC_OP_ACK && pkt.id == c->mdc_own_id)
+					fm_sig_mdc_emg_ack_note(pkt.id);
 				if (c->mdc_respond && pkt.id == c->mdc_own_id &&
 				    (pkt.op == MDC_OP_RADIO_CHK || pkt.op == MDC_OP_CALL_ALERT)) {
 					sm->fmsig_ack_due_ms = now_ms + 500u;

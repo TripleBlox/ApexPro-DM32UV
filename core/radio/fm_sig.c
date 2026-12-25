@@ -28,6 +28,7 @@ static volatile uint8_t g_mdc_tx_inv;	// auto-locks to RX polarity (0: 0=1200/1=
 static volatile uint8_t g_mdc_last_inv;
 static volatile uint8_t g_mdc_last_flip;
 static volatile uint8_t g_mdc_last_fec;
+static volatile uint32_t g_mdc_emg_ack_serial;
 static fm_sig_qcii_req_t g_qcii_req;
 static uint8_t g_preset_count = 2u;
 
@@ -147,6 +148,17 @@ void fm_sig_set_console_open(bool open)
 bool fm_sig_console_open(void)
 {
 	return g_console_open;
+}
+
+void fm_sig_mdc_emg_ack_note(uint16_t id)
+{
+	(void)id;
+	g_mdc_emg_ack_serial = g_mdc_emg_ack_serial + 1u;
+}
+
+uint32_t fm_sig_mdc_emg_ack_serial(void)
+{
+	return g_mdc_emg_ack_serial;
 }
 
 void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra)
@@ -430,9 +442,11 @@ static int16_t sin_q32(uint32_t phase)
 void fm_sig_mdc_tx_start(fm_sig_mdc_tx_t *tx, const mdc_pkt_t *pkt)
 {
 	memset(tx, 0, sizeof *tx);
-	tx->bit_count = (uint16_t)fm_sig_mdc_encode_bits(pkt, tx->bits, sizeof tx->bits);
-	tx->amp       = 16383;
-	tx->active    = tx->bit_count > 0;
+	tx->bit_count    = (uint16_t)fm_sig_mdc_encode_bits(pkt, tx->bits, sizeof tx->bits);
+	tx->lead_samples = 320u;	// 40 ms clean muted lead-in before bit-sync (strips EOT mic/feedback tail)
+	tx->tail_samples = 480u;	// 60 ms silent carrier hold after last bit (prevents squelch crash clipping tail)
+	tx->amp          = 16383;
+	tx->active       = tx->bit_count > 0;
 }
 
 size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_samples)
@@ -449,6 +463,10 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	uint8_t inv = g_mdc_tx_inv & 1u;
 	// Equal amplitude on both 1200 Hz and 1800 Hz (matches Motorola / Kaufman mdc_encode.c)
 	size_t n = 0;
+	while (n < max_samples && tx->lead_samples > 0u) {
+		pcm_out[n++] = 0;
+		tx->lead_samples--;
+	}
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
 		bool is18 = ((tx->bits[tx->bit_idx] ^ inv) != 0u);
 		uint32_t p = tx->phase_acc + tx->sample_in_bit * (is18 ? 322122547u : 214748365u);
@@ -461,8 +479,14 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 			tx->bit_idx++;
 		}
 	}
-	if (tx->bit_idx >= tx->bit_count)
-		tx->active = false;
+	if (tx->bit_idx >= tx->bit_count) {
+		while (n < max_samples && tx->tail_samples > 0u) {
+			pcm_out[n++] = 0;
+			tx->tail_samples--;
+		}
+		if (tx->tail_samples == 0u)
+			tx->active = false;
+	}
 	return n;
 }
 

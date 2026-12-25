@@ -216,6 +216,8 @@ void fm_sig_rx_record(uint8_t op, uint8_t arg, uint16_t id, uint32_t now_ms);
 void fm_sig_rx_clear(void);
 void fm_sig_set_console_open(bool open);
 bool fm_sig_console_open(void);
+void fm_sig_mdc_emg_ack_note(uint16_t id);
+uint32_t fm_sig_mdc_emg_ack_serial(void);
 
 // Radio -> UI event mailbox
 void fm_sig_post_ui_ev(uint8_t kind, uint8_t op, uint8_t arg, uint16_t id, uint16_t extra);
@@ -239,8 +241,10 @@ typedef struct {
 	uint8_t  bits[360];
 	uint16_t bit_count;
 	uint16_t bit_idx;
+	uint16_t lead_samples;		// 8 kHz silent lead-in samples before bit 0 (40 ms = 320)
+	uint16_t tail_samples;		// 8 kHz silent carrier-hold tail samples after last bit (60 ms = 480)
 	uint32_t sample_in_bit;
-	uint32_t phase_acc;		// Q32 phase accumulator
+	uint32_t phase_acc;		// Q32 bit-boundary carrier phase (0x00000000 or 0x80000000)
 	int16_t  amp;			// peak amplitude (default 16383; HR_C7000 FM TX passes ~250..450)
 	bool     active;
 } fm_sig_mdc_tx_t;
