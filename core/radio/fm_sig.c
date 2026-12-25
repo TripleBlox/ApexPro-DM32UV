@@ -440,10 +440,12 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	if (!tx->active)
 		return 0;
 	int32_t amp = tx->amp > 0 ? tx->amp : 16383;
-	// MSK tone mapping (auto-locked to g_mdc_tx_inv from RX; default 0 = 1200 Hz, 1 = 1800 Hz)
-	//   1200 Hz: step = (1200 / 8000) * 2^32 = 644245094
-	//   1800 Hz: step = (1800 / 8000) * 2^32 = 966367642
-	// Samples per bit = 8000 / 1200 = 20 / 3
+	// Exact analytical coherent MSK at 8000 Hz (20/3 samples per 1200-baud bit):
+	//   sample_in_bit tracks exact fractional bit position rem/20 (rem = 0..19).
+	//   phase_acc holds exact bit-boundary carrier phase (0x00000000 = 0 deg, 0x80000000 = 180 deg).
+	//   1200 Hz (sym 0): 1.0 cycle/bit -> rem * (2^32 / 20)       = rem * 214748365u, boundary += 0 deg
+	//   1800 Hz (sym 1): 1.5 cycle/bit -> rem * (1.5 * 2^32 / 20) = rem * 322122547u, boundary ^= 180 deg
+	// Eliminates the +/-144 deg quantized-step phase drift that broke coherent Motorola/stock MSK receivers.
 	uint8_t inv = g_mdc_tx_inv & 1u;
 	// Compensate for FM TX +6 dB/octave pre-emphasis: 1800 Hz is 1.5x (+3.5 dB) higher than 1200 Hz,
 	// so scale 1800 Hz to 2/3 amplitude so both MSK tones arrive at equal deviation at the receiver.
@@ -452,13 +454,14 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
 		bool is18 = ((tx->bits[tx->bit_idx] ^ inv) != 0u);
-		uint32_t step = is18 ? 966367642u : 644245094u;
+		uint32_t p = tx->phase_acc + tx->sample_in_bit * (is18 ? 322122547u : 214748365u);
 		int32_t a = is18 ? amp18 : amp12;
-		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * a) >> 15);
-		tx->phase_acc += step;
+		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(p) * a) >> 15);
 		tx->sample_in_bit += 3u;
 		if (tx->sample_in_bit >= 20u) {
 			tx->sample_in_bit -= 20u;
+			if (is18)
+				tx->phase_acc ^= 0x80000000u;
 			tx->bit_idx++;
 		}
 	}
