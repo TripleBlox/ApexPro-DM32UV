@@ -2803,9 +2803,23 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 			draw_place(v, s);
 			draw_talk(v, s);
 			draw_chips(v, s);
+			if (!s->hide_freq && !v->vfo) {
+				char fbuf[28];
+				sbuf_t fb;
+				sb_init(&fb, fbuf, sizeof fbuf);
+				bool is_tx = (v->state == RS_TX);
+				bool split = (v->ch.tx_hz != 0 && v->ch.tx_hz != v->ch.rx_hz);
+				sb_freq(&fb, is_tx ? v->ch.tx_hz : v->ch.rx_hz);
+				sb_str(&fb, " MHz");
+				if (split)
+					sb_str(&fb, is_tx ? " " GLYPH_UP : " " GLYPH_DOWN);
+				int fw = gfx_text_width(L->small, fbuf);
+				int fx = fw < w ? (w - fw) / 2 : 0;
+				gfx_text(L->small, fx, L->chips_y + L->small->h + 4, fbuf, ui_col.dim);
+			}
 		}
 		bool em_active = ui_svc_emergency_active() && !ui_svc_emergency_silent();
-		int by = L->chips_y + L->small->h + 6;
+		int by = L->chips_y + L->small->h + 6 + ((!s->large_text && !s->hide_freq && !v->vfo) ? L->small->h + 6 : 0);
 		if (v->state == RS_TX) {
 			if (em_active) {
 				int bh = 36;
@@ -2823,8 +2837,7 @@ static void draw_dmr_call(const radio_view_t *v, const ui_state_t *s)
 					sb_str(&b, TR(PART_OF, " of "));
 					sb_mmss(&b, v->tot_s);
 				}
-				gfx_text(L->small, (w - gfx_text_width(L->small, buf)) / 2,
-					L->activity_y + (L->activity_h - L->small->h) / 2, buf, ui_col.tx);
+				gfx_text(L->small, (w - gfx_text_width(L->small, buf)) / 2, by, buf, ui_col.tx);
 			}
 			ui_draw_hint(d->state == RDMR_TX_ENDING ? TR(CALL_HINT_FINISHING, "Finishing the call") :
 				TR(CALL_HINT_RELEASE_PTT, "Release PTT to stop"), false);
