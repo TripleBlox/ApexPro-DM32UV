@@ -1743,24 +1743,27 @@ static void draw_talk(const radio_view_t *v, const ui_state_t *s)
 		if (s->hide_freq && !v->vfo)
 			return;
 		// A channel shows the frequency it listens on, as dual watch does, and a repeater's offset after it: no
-		// other row has either (#1031). Where PTT goes, with the arrow, only while PTT is held (transmitting, or
-		// refused: an out-of-band refusal needs the TX frequency in view) and in the VFO, whose receive frequency
-		// is the large one above. " MHz", then the offset, go before the frequency is cut (font.h alternates)
+		// other row has either (#1031). Non-simplex channels append GLYPH_UP (TX) / GLYPH_DOWN (RX) after freq.
+		bool split = (v->ch.tx_hz != 0 && v->ch.tx_hz != v->ch.rx_hz);
 		arrow = v->vfo || v->state == RS_TX || v->state == RS_TX_DENIED;
 		uint32_t hz = arrow ? v->ch.tx_hz : v->ch.rx_hz;
+		const char *dir_g = split ? (arrow ? " " GLYPH_UP : " " GLYPH_DOWN) : "";
 		sb_str(&b, TEXT_ALT_OPEN);
 		sb_freq(&b, hz);
 		sb_str(&b, " MHz");
-		if (!arrow && v->ch.tx_hz != v->ch.rx_hz) {
+		sb_str(&b, dir_g);
+		if (!arrow && split && !ui_apx_portrait()) {
 			sb_chr(&b, ' ');
 			sb_split(&b, v->ch.rx_hz, v->ch.tx_hz);
 			sb_str(&b, TEXT_ALT_NEXT);
 			sb_freq(&b, hz);
+			sb_str(&b, dir_g);
 			sb_chr(&b, ' ');
 			sb_split(&b, v->ch.rx_hz, v->ch.tx_hz);
 		}
 		sb_str(&b, TEXT_ALT_NEXT);
 		sb_freq(&b, hz);
+		sb_str(&b, dir_g);
 		sb_str(&b, TEXT_ALT_CLOSE);
 	}
 	// Too wide: shorter text, never a smaller font
@@ -2632,8 +2635,8 @@ static void draw_last_heard(const radio_view_t *v, const ui_state_t *s, int y)
 	sb_chr(&b, ' ');
 	sb_age(&b, s->now_ms - d->last_ms);
 	if (ui_apx_portrait() && ui_layout.activity_h >= 2 * sm->h) {
-		// Exact same Y start as active RX caller (no vertical shift when call ends)
-		int ly = ui_layout.chips_y + sm->h + 6;
+		// Shift down below the frequency line when Show Frequency is On so they never overlap
+		int ly = ui_layout.chips_y + sm->h + 6 + ((!s->hide_freq && !v->vfo) ? sm->h + 6 : 0);
 		gfx_text_fit(sm, who, w, fit, sizeof fit);
 		int wx = (w - gfx_text_width(sm, fit)) / 2;
 		gfx_text(sm, wx < 0 ? 0 : wx, ly, fit, ui_col.fg);
@@ -3165,11 +3168,13 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 		sb_i32(&b, v->rssi_dbm);
 		sb_str(&b, " dBm");
 		if (ui_apx_portrait()) {
-			int ry = L->activity_y + (L->activity_h - 2 * sm->h - 2) / 2;
+			// Push RSSI dBm down to the bottom of the activity area (no "Receiving" word, no overlap with MDC RX ID)
+			int ry = L->hint_y - sm->h - 10;
 			gfx_text(sm, (w - gfx_text_width(sm, buf)) / 2, ry, buf, ui_col.fg);
-			const char *rs = v->monitor ? TR(ACTIVITY_STATE_SQUELCH_OPEN, "Squelch open") :
-				TR(STATE_RECEIVING, "Receiving");
-			gfx_text(sm, (w - gfx_text_width(sm, rs)) / 2, ry + sm->h + 2, rs, ui_col.rx);
+			if (v->monitor) {
+				const char *rs = TR(ACTIVITY_STATE_SQUELCH_OPEN, "Squelch open");
+				gfx_text(sm, (w - gfx_text_width(sm, rs)) / 2, ry - sm->h - 2, rs, ui_col.rx);
+			}
 			break;
 		}
 		int tw = gfx_text_width(big, buf);
@@ -3523,11 +3528,14 @@ void ui_draw_home(const radio_view_t *v, const ui_state_t *s)
 		if (ui_apx_portrait() && !s->hide_freq && !v->vfo && v->ch.mode != RADIO_MODE_FM &&
 		    v->state == RS_IDLE && s->mdc_banner_kind == 0 && s->banner.kind == UI_BANNER_NONE) {
 			const ui_layout_t *L = &ui_layout;
-			char fbuf[24];
+			char fbuf[28];
 			sbuf_t fb;
 			sb_init(&fb, fbuf, sizeof fbuf);
+			bool split = (v->ch.tx_hz != 0 && v->ch.tx_hz != v->ch.rx_hz);
 			sb_freq(&fb, v->ch.rx_hz);
 			sb_str(&fb, " MHz");
+			if (split)
+				sb_str(&fb, " " GLYPH_DOWN);
 			int fw = gfx_text_width(L->small, fbuf);
 			int fx = fw < gfx_width() ? (gfx_width() - fw) / 2 : 0;
 			gfx_text(L->small, fx, L->chips_y + L->small->h + 4, fbuf, ui_col.dim);
