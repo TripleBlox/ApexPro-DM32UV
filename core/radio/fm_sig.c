@@ -445,10 +445,16 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	//   1800 Hz: step = (1800 / 8000) * 2^32 = 966367642
 	// Samples per bit = 8000 / 1200 = 20 / 3
 	uint8_t inv = g_mdc_tx_inv & 1u;
+	// Compensate for FM TX +6 dB/octave pre-emphasis: 1800 Hz is 1.5x (+3.5 dB) higher than 1200 Hz,
+	// so scale 1800 Hz to 2/3 amplitude so both MSK tones arrive at equal deviation at the receiver.
+	int32_t amp12 = amp;
+	int32_t amp18 = (amp * 2) / 3;
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
-		uint32_t step = ((tx->bits[tx->bit_idx] ^ inv) != 0u) ? 966367642u : 644245094u;
-		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
+		bool is18 = ((tx->bits[tx->bit_idx] ^ inv) != 0u);
+		uint32_t step = is18 ? 966367642u : 644245094u;
+		int32_t a = is18 ? amp18 : amp12;
+		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * a) >> 15);
 		tx->phase_acc += step;
 		tx->sample_in_bit += 3u;
 		if (tx->sample_in_bit >= 20u) {

@@ -7208,8 +7208,9 @@ static int16_t fmsig_rx_buf[256];
 
 static uint8_t fmsig_tx_level(const radio_sm_t *sm)
 {
-	// 25 kHz Wide: level 50 (~3.1 kHz peak dev, bench-measured); 12.5 kHz Narrow: level 32 (~2.0 kHz peak dev)
-	return sm->view.ch.bw == RADIO_BW_25K ? 50u : 32u;
+	// With -3.5 dB TX de-emphasis on 1800 Hz in fm_sig_mdc_tx_samples(), 54 (25 kHz) / 36 (12.5 kHz)
+	// delivers flat ~3.0 kHz (Wide) / ~1.9 kHz (Narrow) deviation on both 1200 Hz and 1800 Hz.
+	return sm->view.ch.bw == RADIO_BW_25K ? 54u : 36u;
 }
 
 static size_t fmsig_mdc_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)
@@ -8240,6 +8241,8 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		deny(sm, board_refusal(ch->tx_hz, sm->view.power));
 		return;
 	}
+	// Refresh timestamp after blocking Talk Permit beep + PA ramp so BOT pretime actually waits
+	now_ms = hal_millis();
 	fmsig_ptt_bot_start(sm, now_ms);
 #if CONFIG_NET_USRP
 	// The board ends the injection itself at tx_off() / rx()
