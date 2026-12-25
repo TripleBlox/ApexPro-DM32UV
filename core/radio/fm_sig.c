@@ -24,6 +24,7 @@ static fm_sig_rx_state_t g_rx_state;
 static volatile fm_sig_ui_ev_t g_ui_ev;
 static volatile bool g_qcii_req_armed;
 static volatile bool g_console_open;
+static volatile uint8_t g_mdc_tx_inv;	// auto-locks to RX polarity (0: 0=1200/1=1800, 1: 0=1800/1=1200)
 static fm_sig_qcii_req_t g_qcii_req;
 static uint8_t g_preset_count = 2u;
 
@@ -236,18 +237,12 @@ uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len)
 //   Rate-1/2 systematic + parity FEC (csr[0]^csr[2]^csr[5]^csr[6], mask 0x65),
 //   interleaved on_air[row * 16 + col] = coded[col * 7 + row], XOR-precoded into MSK symbols.
 
-size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits)
+static void mdc_encode_block(uint8_t op, uint8_t arg, uint16_t id, uint8_t *out_112)
 {
-	uint8_t bs = g_cfg.mdc_bitsync_bits;
-	if (bs < 24u || bs > 80u)
-		bs = 40u;
-	size_t total = (size_t)bs + 40u + 112u;
-	if (max_bits < total)
-		return 0;
-	uint16_t wire_id = fm_sig_mdc_dec_to_bcd(pkt->id);
+	uint16_t wire_id = fm_sig_mdc_dec_to_bcd(id);
 	uint8_t raw[7];
-	raw[0] = pkt->op;
-	raw[1] = pkt->arg;
+	raw[0] = op;
+	raw[1] = arg;
 	raw[2] = (uint8_t)(wire_id >> 8);
 	raw[3] = (uint8_t)(wire_id & 0xFFu);
 	uint16_t crc = fm_sig_mdc_crc16(raw, 4u);
@@ -267,25 +262,47 @@ size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t ma
 		coded[56 + i] = p;
 	}
 
-	uint8_t data_bits[240];
+	// Standard MDC1200 interleaver: on_air[row * 16 + col] = coded[col * 7 + row]
+	size_t idx = 0;
+	for (int row = 0; row < 7; row++) {
+		for (int col = 0; col < 16; col++) {
+			out_112[idx++] = coded[col * 7 + row];
+		}
+	}
+}
+
+size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits)
+{
+	uint8_t bs = g_cfg.mdc_bitsync_bits;
+	if (bs < 24u || bs > 80u)
+		bs = 40u;
+	bs = (uint8_t)(bs & ~3u);	// multiple of 4 so bit-sync ends cleanly with prev=0
+	size_t payload_bits = pkt->is_double ? 224u : 112u;
+	size_t total = (size_t)bs + 40u + payload_bits;
+	if (max_bits < total)
+		return 0;
+
+	uint8_t data_bits[360];
 	size_t out = 0;
-	// Standard Motorola MDC1200 bit-sync preamble: 0x00 bytes before XOR -> all 0 symbols after XOR
-	// With CCIR/Motorola MSK tone polarity (0 = 1800 Hz, 1 = 1200 Hz), this sends continuous 1800 Hz
-	// (1.5 cycles/bit) and ends with prev=0 so 0x07092A446F XORs to 0x048DBF6658 (on-air 0xFB724099A7).
+	// Alternating 1200/1800 Hz bit-sync preamble: pre-XOR 0,1,1,0 -> on-air 0,1,0,1 every bit
+	// Gives Motorola R7 & stock DM32 hardware PLLs clock-recovery transitions on every bit and ends with prev=0
+	static const uint8_t bsync_pat[4] = { 0u, 1u, 1u, 0u };
 	for (uint8_t i = 0; i < bs; i++)
-		data_bits[out++] = 0u;
-	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F)
+		data_bits[out++] = bsync_pat[i & 3u];
+	// 40-bit MDC1200 sync word (MSB-first per byte: 0x07092A446F -> 0x048DBF6658 after XOR)
 	static const uint8_t sync[5] = { 0x07u, 0x09u, 0x2Au, 0x44u, 0x6Fu };
 	for (int i = 0; i < 40; i++)
 		data_bits[out++] = (sync[i / 8] >> (7 - (i & 7))) & 1u;
-	// Standard MDC1200 interleaver: on_air[row * 16 + col] = coded[col * 7 + row]
-	for (int row = 0; row < 7; row++) {
-		for (int col = 0; col < 16; col++) {
-			data_bits[out++] = coded[col * 7 + row];
-		}
+	// Block 1 (112 bits)
+	mdc_encode_block(pkt->op, pkt->arg, pkt->id, &data_bits[out]);
+	out += 112u;
+	// Optional Block 2 (112 bits) for double-packet commands (Call Alert 0x35/0x89, SelCall 0x35/0x80)
+	if (pkt->is_double) {
+		mdc_encode_block(pkt->op2, pkt->arg2, pkt->id2, &data_bits[out]);
+		out += 112u;
 	}
 
-	// Differential XOR precoding: symbol 1 = bit changed (1800 Hz), symbol 0 = bit unchanged (1200 Hz)
+	// Differential XOR precoding: symbol 1 = bit changed, symbol 0 = bit unchanged
 	uint8_t prev = 0;
 	for (size_t i = 0; i < out; i++) {
 		bits_out[i] = (uint8_t)(data_bits[i] ^ prev);
@@ -398,13 +415,14 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 	if (!tx->active)
 		return 0;
 	int32_t amp = tx->amp > 0 ? tx->amp : 16383;
-	// Standard Motorola MDC1200 / CCIR MSK tone mapping:
-	//   symbol 0 (bit unchanged) -> 1800 Hz: step = (1800 / 8000) * 2^32 = 966367642
-	//   symbol 1 (bit changed)   -> 1200 Hz: step = (1200 / 8000) * 2^32 = 644245094
+	// MSK tone mapping (auto-locked to g_mdc_tx_inv from RX; default 0 = 1200 Hz, 1 = 1800 Hz)
+	//   1200 Hz: step = (1200 / 8000) * 2^32 = 644245094
+	//   1800 Hz: step = (1800 / 8000) * 2^32 = 966367642
 	// Samples per bit = 8000 / 1200 = 20 / 3
+	uint8_t inv = g_mdc_tx_inv & 1u;
 	size_t n = 0;
 	while (n < max_samples && tx->bit_idx < tx->bit_count) {
-		uint32_t step = tx->bits[tx->bit_idx] ? 644245094u : 966367642u;
+		uint32_t step = ((tx->bits[tx->bit_idx] ^ inv) != 0u) ? 966367642u : 644245094u;
 		pcm_out[n++] = (int16_t)(((int32_t)sin_q32(tx->phase_acc) * amp) >> 15);
 		tx->phase_acc += step;
 		tx->sample_in_bit += 3u;
@@ -556,23 +574,60 @@ bool fm_sig_mdc_rx_block(fm_sig_mdc_rx_t *rx, const int16_t *pcm, size_t n, uint
 					ph->bits[ph->bit_idx >> 3] |= (uint8_t)(1u << (ph->bit_idx & 7u));
 				ph->bit_idx++;
 				if (ph->bit_idx >= 112u) {
-					ph->state = 0u;
-					ph->sync_sr = 0u;
 					uint8_t unpacked[112];
 					for (int b = 0; b < 112; b++)
 						unpacked[b] = (ph->bits[b >> 3] >> (b & 7)) & 1u;
 					mdc_pkt_t pkt;
-					if (fm_sig_mdc_decode_bits(unpacked, &pkt)) {
-						uint32_t sig = ((uint32_t)pkt.op << 24) | ((uint32_t)pkt.arg << 16) | pkt.id;
+					memset(&pkt, 0, sizeof pkt);
+					if (ph->state == 1u) {
+						if (fm_sig_mdc_decode_bits(unpacked, &pkt)) {
+							g_mdc_tx_inv = ph->inv;	// auto-lock TX polarity to real peer radio
+							if (pkt.op == MDC_OP_CALL_ALERT) {
+								// Double-packet command (Call Alert / SelCall): collect Block 2
+								ph->blk1    = pkt;
+								ph->state   = 2u;
+								ph->bit_idx = 0u;
+								memset(ph->bits, 0, sizeof ph->bits);
+								continue;
+							}
+							ph->state   = 0u;
+							ph->sync_sr = 0u;
+							uint32_t sig = ((uint32_t)pkt.op << 24) | ((uint32_t)pkt.arg << 16) | pkt.id;
+							if (sig != rx->last_sig || (uint32_t)(now_ms - rx->last_rx_ms) >= 250u) {
+								rx->last_sig   = sig;
+								rx->last_rx_ms = now_ms;
+								if (pkt_out != NULL)
+									*pkt_out = pkt;
+								found = true;
+								for (uint32_t q = 0; q < FM_SIG_MDC_PHASES; q++) {
+									rx->ph[q].state   = 0u;
+									rx->ph[q].sync_sr = 0u;
+								}
+							}
+						} else {
+							ph->state   = 0u;
+							ph->sync_sr = 0u;
+						}
+					} else {
+						// Block 2 of double-packet command
+						ph->state   = 0u;
+						ph->sync_sr = 0u;
+						mdc_pkt_t out = ph->blk1;
+						if (fm_sig_mdc_decode_bits(unpacked, &pkt)) {
+							out.is_double = true;
+							out.op2  = pkt.op;
+							out.arg2 = pkt.arg;
+							out.id2  = pkt.id;
+						}
+						uint32_t sig = ((uint32_t)out.op << 24) | ((uint32_t)out.arg << 16) | out.id;
 						if (sig != rx->last_sig || (uint32_t)(now_ms - rx->last_rx_ms) >= 250u) {
 							rx->last_sig   = sig;
 							rx->last_rx_ms = now_ms;
 							if (pkt_out != NULL)
-								*pkt_out = pkt;
+								*pkt_out = out;
 							found = true;
-							// Reset other phases so adjacent phases don't double-fire
 							for (uint32_t q = 0; q < FM_SIG_MDC_PHASES; q++) {
-								rx->ph[q].state = 0u;
+								rx->ph[q].state   = 0u;
 								rx->ph[q].sync_sr = 0u;
 							}
 						}
@@ -798,8 +853,7 @@ const char *fm_sig_mdc_op_name(uint8_t op, uint8_t arg)
 	case MDC_OP_ACK:        return "ACK";
 	case MDC_OP_STATUS:     return "Status";
 	case MDC_OP_STUN:       return (arg == MDC_ARG_REVIVE) ? "Revive" : "Stun";
-	case MDC_OP_SELCALL:    return "SelCall";
-	case MDC_OP_CALL_ALERT: return "Call Alert";
+	case MDC_OP_CALL_ALERT: return (arg == MDC_ARG_SELCALL) ? "SelCall" : "Call Alert";
 	case MDC_OP_RADIO_CHK:  return "Radio Check";
 	default:                return "MDC Pkt";
 	}

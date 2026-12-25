@@ -786,8 +786,9 @@ static void handle_event(const ui_event_t *ev)
 		break;
 	}
 	case UI_EV_MDC_RX: {
-		// V3.4/V3.9: Real over-the-air MDC1200 packet decoded on FM — resolve contact name like DMR
-		uint8_t op = (uint8_t)(ev->index >> 8);
+		// V3.4/V3.14: Real over-the-air MDC1200 packet decoded on FM — resolve contact name like DMR
+		uint8_t op  = (uint8_t)(ev->index >> 8);
+		uint8_t arg = (uint8_t)(ev->index & 0xFFu);
 		char nm[CODEPLUG_NAME_LEN + 1];
 		nm[0] = '\0';
 		if (!ui_contact_name(ev->id, false, nm))
@@ -798,7 +799,7 @@ static void handle_event(const ui_event_t *ev)
 		ui_st.mdc_rx_id    = (uint16_t)ev->id;
 		str_copy(ui_st.mdc_rx_name, sizeof ui_st.mdc_rx_name, nm);
 		ui_st.mdc_rx_until = now + hold_ms;
-		if (op == MDC_OP_SELCALL) {
+		if (op == MDC_OP_CALL_ALERT && arg == MDC_ARG_SELCALL) {
 			ui_st.mdc_banner_kind  = 1;
 			ui_st.mdc_banner_id    = (uint16_t)ev->id;
 			str_copy(ui_st.mdc_banner_name, sizeof ui_st.mdc_banner_name, nm);

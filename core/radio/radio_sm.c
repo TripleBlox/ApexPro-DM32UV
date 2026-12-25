@@ -7356,7 +7356,18 @@ static void fmsig_req_mdc(radio_sm_t *sm, int32_t packed, uint32_t now_ms)
 	uint8_t op = (uint8_t)((uint32_t)packed >> 24);
 	uint8_t arg = (uint8_t)(((uint32_t)packed >> 16) & 0xFFu);
 	uint16_t id = (uint16_t)((uint32_t)packed & 0xFFFFu);
-	mdc_pkt_t pkt = { .op = op, .arg = arg, .id = id };
+	mdc_pkt_t pkt;
+	memset(&pkt, 0, sizeof pkt);
+	pkt.op  = op;
+	pkt.arg = arg;
+	pkt.id  = id;
+	if (op == MDC_OP_CALL_ALERT) {
+		// Double-packet Motorola Call Alert (0x35/0x89 + 0x83/0x0D) or SelCall (0x35/0x80 + 0x80/0x00)
+		pkt.is_double = true;
+		pkt.op2  = (arg == MDC_ARG_SELCALL) ? 0x80u : 0x83u;
+		pkt.arg2 = (arg == MDC_ARG_SELCALL) ? 0x00u : 0x0Du;
+		pkt.id2  = fm_sig_cfg()->mdc_own_id;
+	}
 	fm_sig_mdc_tx_start(&sm->fmsig_mdc_tx, &pkt);
 	if (!sm->fmsig_mdc_tx.active)
 		return;
@@ -7564,14 +7575,15 @@ static void fmsig_rx_poll(radio_sm_t *sm, uint32_t now_ms)
 		if (fmsig_mdc_rx_on()) {
 			mdc_pkt_t pkt;
 			if (fm_sig_mdc_rx_block(&sm->fmsig_mdc_rx, fmsig_rx_buf, k, now_ms, &pkt)) {
-				fm_sig_rx_record(pkt.op, pkt.arg, pkt.id, now_ms);
+				uint16_t disp_id = (pkt.is_double && pkt.id2 != 0u) ? pkt.id2 : pkt.id;
+				fm_sig_rx_record(pkt.op, pkt.arg, disp_id, now_ms);
 				if (pkt.op == MDC_OP_STUN && pkt.id == c->mdc_own_id)
 					c->mdc_stunned = (pkt.arg != MDC_ARG_REVIVE);
 				if (c->mdc_respond && pkt.id == c->mdc_own_id &&
 				    (pkt.op == MDC_OP_RADIO_CHK || pkt.op == MDC_OP_CALL_ALERT)) {
 					sm->fmsig_ack_due_ms = now_ms + 500u;
 				}
-				fm_sig_post_ui_ev(FM_SIG_UI_MDC_RX, pkt.op, pkt.arg, pkt.id, 0);
+				fm_sig_post_ui_ev(FM_SIG_UI_MDC_RX, pkt.op, pkt.arg, disp_id, 0);
 			}
 		}
 		if (fmsig_qcii_rx_on()) {

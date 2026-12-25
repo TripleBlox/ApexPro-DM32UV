@@ -27,18 +27,21 @@ enum {
 	MDC_EMG_SILENT  = 2,
 };
 
-// Standard public MDC1200 opcodes
-#define MDC_OP_EMG        0x00u
-#define MDC_OP_PTT_ID     0x01u
-#define MDC_OP_ACK        0x20u
-#define MDC_OP_STATUS     0x22u
-#define MDC_OP_STUN       0x2Au
-#define MDC_OP_SELCALL    0x2Bu
-#define MDC_OP_CALL_ALERT 0x35u
-#define MDC_OP_RADIO_CHK  0x63u
+// Standard public MDC1200 opcodes (Motorola US4635299 / public signaling table)
+#define MDC_OP_EMG        0x00u	// Single: Emergency (arg 0x80=audible, 0x81=silent, 0x00=cancel)
+#define MDC_OP_PTT_ID     0x01u	// Single: PTT ID / ANI (arg 0x80=BOT, 0x00=EOT)
+#define MDC_OP_ACK        0x20u	// Single: Emergency / Command ACK
+#define MDC_OP_STATUS     0x22u	// Single: Status message
+#define MDC_OP_STUN       0x2Bu	// Single: Radio Inhibit/Stun (arg 0x00) / Revive (arg 0x0C)
+#define MDC_OP_CALL_ALERT 0x35u	// Double: Call Alert (arg 0x89) or Selective Call (arg 0x80)
+#define MDC_OP_SELCALL    0x35u	// Double: Selective Call (op=0x35, arg=0x80 + Block 2 op=0x80, id=own_id)
+#define MDC_OP_RADIO_CHK  0x63u	// Single: Radio Check (arg 0x85)
 
 #define MDC_ARG_BOT       0x80u
 #define MDC_ARG_EOT       0x00u
+#define MDC_ARG_SELCALL   0x80u
+#define MDC_ARG_CALL_ALRT 0x89u
+#define MDC_ARG_RADIO_CHK 0x85u
 #define MDC_ARG_STUN      0x00u
 #define MDC_ARG_REVIVE    0x0Cu
 
@@ -46,6 +49,10 @@ typedef struct {
 	uint8_t  op;
 	uint8_t  arg;
 	uint16_t id;		// 0001..9999 decimal in UI (encoded on-air as Motorola BCD 0x0001..0x9999)
+	bool     is_double;	// true for double-packet commands (Call Alert 0x35/0x89, SelCall 0x35/0x80)
+	uint8_t  op2;		// Block 2 opcode (0x83 Call Alert, 0x80 SelCall)
+	uint8_t  arg2;		// Block 2 arg (0x0D Call Alert, 0x00 SelCall)
+	uint16_t id2;		// Block 2 originating unit ID (own_id)
 } mdc_pkt_t;
 
 // ======================= Quick Call II (Two-Tone) =======================
@@ -224,9 +231,9 @@ uint16_t fm_sig_mdc_crc16(const uint8_t *data, size_t len);
 size_t fm_sig_mdc_encode_bits(const mdc_pkt_t *pkt, uint8_t *bits_out, size_t max_bits);
 bool fm_sig_mdc_decode_bits(const uint8_t *bits_112, mdc_pkt_t *pkt_out);
 
-// 8 kHz PCM MSK TX generator for MDC1200
+// 8 kHz PCM MSK TX generator for MDC1200 (supports single & double packets up to 344 bits)
 typedef struct {
-	uint8_t  bits[240];
+	uint8_t  bits[360];
 	uint16_t bit_count;
 	uint16_t bit_idx;
 	uint32_t sample_in_bit;
@@ -243,11 +250,12 @@ size_t fm_sig_mdc_tx_samples(fm_sig_mdc_tx_t *tx, int16_t *pcm_out, size_t max_s
 
 typedef struct {
 	uint64_t sync_sr;		// 40-bit shift register of tone decisions
-	uint8_t  state;			// 0=hunt sync, 1=collect 112 bits
+	uint8_t  state;			// 0=hunt sync, 1=collect block 1 (112b), 2=collect block 2 (112b)
 	uint8_t  inv;			// 1 if inverted symbol polarity sync matched
 	uint8_t  bit_idx;		// 0..111 collected payload bits
 	uint8_t  prev_bit;		// running differential XOR state
 	uint8_t  bits[14];		// differentially decoded 112 payload bits (packed LSB-first)
+	mdc_pkt_t blk1;			// saved Block 1 while collecting Block 2 of a double packet
 	uint32_t frac;			// fractional sample accumulator (step 3, threshold 20 => 6.667 samples/bit)
 } fm_sig_mdc_rx_phase_t;
 

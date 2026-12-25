@@ -19,6 +19,7 @@
 #include "fm_rx_audio.h"
 #include "audio_route.h"
 #include "hrc_afsk.h"
+#include "dsp/miclimit.h"
 #include "radio/ref_trim.h"
 #include "radio/pa_keyup.h"
 #include "radio/pa_sweep.h"
@@ -782,6 +783,7 @@ static void tx_end(bool keep)
 		hrc7000_fm_idle(&modem);
 	}
 	transmitting = false;
+	amp(0, false);	// keep PIN_AMP_EN warm right after TX when Keep Amp Warm is enabled
 	ring_play();
 	if (have_rx) {
 		retune(keep);
@@ -966,7 +968,7 @@ static void amp(uint8_t who, bool on)
 {
 	uint32_t s = hrc_irq_save();
 	amp_users = on ? (uint8_t)(amp_users | who) : (uint8_t)(amp_users & ~who);
-	hrc_pin_write(PIN_AMP_EN, amp_users != 0);
+	hrc_pin_write(PIN_AMP_EN, amp_users != 0 || (keep_amp_warm_on && !transmitting));
 	hrc_irq_restore(s);
 }
 
