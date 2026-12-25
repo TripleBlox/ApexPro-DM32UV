@@ -240,10 +240,38 @@ tr.selected td{background:rgba(59,130,246,.18);}
         <button onclick="document.getElementById('csv-file').click()">Import CSV</button>
         <button onclick="window.location='/api/export/csv'">Export CSV</button>
       </div>
+      <div id="ch-bulk-bar" class="card" style="display:none;margin-bottom:10px;padding:10px 12px;border-color:var(--accent);">
+        <div class="row" style="gap:8px;flex-wrap:wrap;align-items:center;">
+          <b id="bulk-count" style="color:var(--accent);">0 selected</b>
+          <select id="bulk-field" onchange="renderBulkInput()">
+            <option value="mode">Mode (FM / DMR)</option>
+            <option value="bw">Bandwidth (12.5k / 25k)</option>
+            <option value="power">TX Power (0–9)</option>
+            <option value="rx_tone">RX Tone (CTCSS/DCS)</option>
+            <option value="tx_tone">TX Tone (CTCSS/DCS)</option>
+            <option value="tot_s">TX Timeout (s)</option>
+            <option value="color_code">Color Code (0–15)</option>
+            <option value="timeslot">Time Slot (1 / 2)</option>
+            <option value="contact">TX Contact</option>
+            <option value="listen_list">RX Group List</option>
+            <option value="rx_only">RX Only</option>
+            <option value="dmo">DMO / Simplex</option>
+            <option value="scan_skip">Scan Skip</option>
+            <option value="no_beep">No Beep</option>
+            <option value="no_eco">No Battery Save</option>
+            <option value="add_zone">Add to Zone…</option>
+          </select>
+          <span id="bulk-val-wrap"></span>
+          <button class="primary sm" onclick="applyBulkEdit()">Apply to Selected</button>
+          <span class="spacer"></span>
+          <button class="danger sm" onclick="deleteBulkChannels()">Delete Selected</button>
+          <button class="sm" onclick="clearBulkSelection()">Clear</button>
+        </div>
+      </div>
       <div class="tbl-wrap" style="margin-bottom:14px;">
         <table>
           <thead>
-            <tr><th>#</th><th>Name</th><th>Mode</th><th>RX MHz</th><th>TX MHz</th><th>BW</th><th>RX Tone</th><th>TX Tone</th><th>CC/TS</th><th>Contact</th><th>Flags</th></tr>
+            <tr><th style="width:28px;"><input type="checkbox" id="ch-sel-all" title="Select all visible" onchange="toggleSelectAllChannels(this.checked)"></th><th>#</th><th>Name</th><th>Mode</th><th>RX MHz</th><th>TX MHz</th><th>BW</th><th>RX Tone</th><th>TX Tone</th><th>CC/TS</th><th>Contact</th><th>Flags</th></tr>
           </thead>
           <tbody id="ch-tbody"></tbody>
         </table>
@@ -827,21 +855,151 @@ function contactName(idx) {
   return c ? `${c.name} (${c.id})` : (idx ? `#${idx}` : '—');
 }
 
+const bulkSel = new Set();
+let lastBulkRowPos = -1;
+let lastFilteredIdx = [];
+
+function updateBulkBar() {
+  const bar = document.getElementById('ch-bulk-bar');
+  const cnt = bulkSel.size;
+  bar.style.display = cnt > 0 ? 'block' : 'none';
+  document.getElementById('bulk-count').textContent = `${cnt} channel${cnt === 1 ? '' : 's'} selected`;
+  const allCb = document.getElementById('ch-sel-all');
+  if (allCb) {
+    allCb.checked = lastFilteredIdx.length > 0 && lastFilteredIdx.every(i => bulkSel.has(i));
+    allCb.indeterminate = !allCb.checked && lastFilteredIdx.some(i => bulkSel.has(i));
+  }
+  if (cnt > 0 && !document.getElementById('bulk-val')) renderBulkInput();
+}
+
+function toggleSelectAllChannels(checked) {
+  lastFilteredIdx.forEach(i => checked ? bulkSel.add(i) : bulkSel.delete(i));
+  renderChannels();
+}
+
+function clearBulkSelection() {
+  bulkSel.clear();
+  lastBulkRowPos = -1;
+  renderChannels();
+}
+
+function renderBulkInput() {
+  const f = document.getElementById('bulk-field').value;
+  const w = document.getElementById('bulk-val-wrap');
+  if (f === 'mode') {
+    w.innerHTML = `<select id="bulk-val"><option value="FM">FM</option><option value="DMR">DMR</option></select>`;
+  } else if (f === 'bw') {
+    w.innerHTML = `<select id="bulk-val"><option value="12.5k">12.5 kHz (Narrow)</option><option value="25k">25 kHz (Wide)</option></select>`;
+  } else if (f === 'timeslot') {
+    w.innerHTML = `<select id="bulk-val"><option value="1">TS 1</option><option value="2">TS 2</option></select>`;
+  } else if (['rx_only','dmo','scan_skip','no_beep','no_eco'].includes(f)) {
+    w.innerHTML = `<select id="bulk-val"><option value="true">On</option><option value="false">Off</option></select>`;
+  } else if (f === 'contact') {
+    w.innerHTML = `<select id="bulk-val"><option value="0">(None)</option>${M.contacts.map(c => `<option value="${c.index}">${c.index}: ${c.name} (${c.id})</option>`).join('')}</select>`;
+  } else if (f === 'listen_list') {
+    w.innerHTML = `<select id="bulk-val"><option value="0">(None)</option>${M.lists.map(l => `<option value="${l.index}">${l.index}: ${l.name}</option>`).join('')}</select>`;
+  } else if (f === 'add_zone') {
+    w.innerHTML = `<select id="bulk-val">${M.zones.map((z, zi) => `<option value="${zi}">${zi+1}. ${z.name}</option>`).join('')}</select>`;
+  } else if (f === 'power') {
+    w.innerHTML = `<input id="bulk-val" type="number" min="0" max="9" value="0" style="width:80px;">`;
+  } else if (f === 'color_code') {
+    w.innerHTML = `<input id="bulk-val" type="number" min="0" max="15" value="1" style="width:80px;">`;
+  } else if (f === 'tot_s') {
+    w.innerHTML = `<input id="bulk-val" type="number" min="0" max="600" value="60" style="width:90px;">`;
+  } else {
+    w.innerHTML = `<input id="bulk-val" placeholder="None, 100.0, D023N" value="None" style="width:150px;">`;
+  }
+}
+
+function applyBulkEdit() {
+  if (bulkSel.size === 0) return;
+  const f = document.getElementById('bulk-field').value;
+  const el = document.getElementById('bulk-val');
+  if (!el) return;
+  const raw = el.value;
+  let count = 0;
+  if (f === 'add_zone') {
+    const zi = parseInt(raw, 10);
+    if (isNaN(zi) || !M.zones[zi]) return toast('Create a zone first');
+    const z = M.zones[zi];
+    [...bulkSel].sort((a,b) => a - b).forEach(idx => {
+      const ch = M.channels[idx];
+      if (ch && !z.channels.includes(ch.number)) { z.channels.push(ch.number); count++; }
+    });
+    renderZones();
+    scheduleSync();
+    log(`Bulk edit: added ${count} channel(s) to zone "${z.name}".`);
+    toast(`Added ${count} to ${z.name}`);
+    return;
+  }
+  bulkSel.forEach(idx => {
+    const ch = M.channels[idx];
+    if (!ch) return;
+    if (['power','tot_s','color_code','timeslot','contact','listen_list'].includes(f)) {
+      ch[f] = parseInt(raw || '0', 10);
+    } else if (['rx_only','dmo','scan_skip','no_beep','no_eco'].includes(f)) {
+      ch[f] = (raw === 'true');
+    } else {
+      ch[f] = raw || 'None';
+    }
+    count++;
+  });
+  if (selChIdx >= 0 && bulkSel.has(selChIdx)) selectChannel(selChIdx);
+  else renderChannels();
+  scheduleSync();
+  log(`Bulk edit: set ${f} = ${raw} on ${count} channel(s).`);
+  toast(`Updated ${count} channel${count === 1 ? '' : 's'}`);
+}
+
+function deleteBulkChannels() {
+  if (bulkSel.size === 0) return;
+  if (!confirm(`Delete ${bulkSel.size} selected channel(s)?`)) return;
+  const toDel = [...bulkSel].sort((a,b) => b - a);
+  toDel.forEach(idx => M.channels.splice(idx, 1));
+  bulkSel.clear();
+  lastBulkRowPos = -1;
+  selChIdx = -1;
+  selectChannel(-1);
+  scheduleSync();
+  log(`Bulk delete: removed ${toDel.length} channel(s).`);
+  toast(`Deleted ${toDel.length} channel(s)`);
+}
+
 function renderChannels() {
   const q = (document.getElementById('ch-search').value || '').toLowerCase();
   const flt = document.getElementById('ch-filter').value;
   const tb = document.getElementById('ch-tbody');
   tb.innerHTML = '';
+  lastFilteredIdx = [];
   M.channels.forEach((ch, idx) => {
     if (flt !== 'ALL' && ch.mode !== flt) return;
     if (q && !ch.name.toLowerCase().includes(q) && !String(ch.rx_mhz).includes(q)) return;
+    const rowPos = lastFilteredIdx.length;
+    lastFilteredIdx.push(idx);
     const tr = document.createElement('tr');
-    if (idx === selChIdx) tr.className = 'selected';
+    if (idx === selChIdx || bulkSel.has(idx)) tr.className = 'selected';
     const flags = [ch.rx_only ? 'RXO' : '', ch.dmo ? 'DMO' : '', ch.scan_skip ? 'SKIP' : ''].filter(Boolean).join(' ');
-    tr.innerHTML = `<td>${ch.number}</td><td><b>${ch.name}</b></td><td>${ch.mode}</td><td>${Number(ch.rx_mhz).toFixed(5)}</td><td>${Number(ch.tx_mhz).toFixed(5)}</td><td>${ch.bw}</td><td>${ch.rx_tone}</td><td>${ch.tx_tone}</td><td>${ch.mode==='DMR'?`CC${ch.color_code} TS${ch.timeslot}`:'—'}</td><td>${ch.mode==='DMR'?contactName(ch.contact):'—'}</td><td>${flags}</td>`;
+    tr.innerHTML = `<td style="text-align:center;"><input type="checkbox" ${bulkSel.has(idx)?'checked':''}></td><td>${ch.number}</td><td><b>${ch.name}</b></td><td>${ch.mode}</td><td>${Number(ch.rx_mhz).toFixed(5)}</td><td>${Number(ch.tx_mhz).toFixed(5)}</td><td>${ch.bw}</td><td>${ch.rx_tone}</td><td>${ch.tx_tone}</td><td>${ch.mode==='DMR'?`CC${ch.color_code} TS${ch.timeslot}`:'—'}</td><td>${ch.mode==='DMR'?contactName(ch.contact):'—'}</td><td>${flags}</td>`;
+    const cb = tr.querySelector('input[type="checkbox"]');
+    cb.onclick = (ev) => {
+      ev.stopPropagation();
+      if (ev.shiftKey && lastBulkRowPos >= 0) {
+        const lo = Math.min(lastBulkRowPos, rowPos), hi = Math.max(lastBulkRowPos, rowPos);
+        for (let r = lo; r <= hi; r++) {
+          if (cb.checked) bulkSel.add(lastFilteredIdx[r]);
+          else bulkSel.delete(lastFilteredIdx[r]);
+        }
+      } else {
+        if (cb.checked) bulkSel.add(idx);
+        else bulkSel.delete(idx);
+      }
+      lastBulkRowPos = rowPos;
+      renderChannels();
+    };
     tr.onclick = () => selectChannel(idx);
     tb.appendChild(tr);
   });
+  updateBulkBar();
   updateCounts();
 }
 
