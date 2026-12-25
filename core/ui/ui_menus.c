@@ -5830,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.19\n");
+	sb_str(&b, "DM32-APX V3.20\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -10307,12 +10307,12 @@ static const ui_scr_def_t sig_mdc_gen_screen = {
 };
 
 // --- Settings > MDC1200 > Timing ---
-static uint16_t sig_mdc_time_count(void) { return 4; }
+static uint16_t sig_mdc_time_count(void) { return 5; }
 static void sig_mdc_time_item(uint16_t i, ui_item_t *it)
 {
-	static const char *const lbl[4] = { "TX Pretime", "Bit Sync", "PTT ID Pause", "Auto Reset" };
+	static const char *const lbl[5] = { "TX Pretime", "Bit Sync", "PTT ID Pause", "Auto Reset", "TX Level" };
 	const fm_sig_cfg_t *c = fm_sig_cfg();
-	str_copy(it->label, sizeof it->label, i < 4u ? lbl[i] : "");
+	str_copy(it->label, sizeof it->label, i < 5u ? lbl[i] : "");
 	sbuf_t b;
 	sb_init(&b, it->value, sizeof it->value);
 	if (sig_edit_row == (int8_t)i) {
@@ -10328,6 +10328,7 @@ static void sig_mdc_time_item(uint16_t i, ui_item_t *it)
 			if (c->mdc_auto_reset_s == 0) sb_str(&b, "Manual");
 			else { sb_u32(&b, c->mdc_auto_reset_s, 1); sb_str(&b, " s"); }
 			break;
+		case 4: sb_u32(&b, c->mdc_tx_level, 1); break;
 		default: break;
 		}
 	}
@@ -10350,6 +10351,10 @@ static void sig_mdc_time_select(uint16_t i, bool hold)
 		for (uint8_t k = 0; k < 6u; k++)
 			if (rst_opts[k] == c->mdc_auto_reset_s) { idx = (uint8_t)((k + 1u) % 6u); break; }
 		c->mdc_auto_reset_s = rst_opts[idx];
+	} else if (i == 4) {
+		uint8_t next = (uint8_t)(c->mdc_tx_level + 5u);
+		if (next > 90u) next = 20u;
+		c->mdc_tx_level = next;
 	}
 	ui_svc_apx_kv_save_sig();
 	ui_dirty();

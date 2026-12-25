@@ -7208,8 +7208,9 @@ static int16_t fmsig_rx_buf[256];
 
 static uint8_t fmsig_tx_level(const radio_sm_t *sm)
 {
-	// Equal-amplitude coherent MSK: 46 (25 kHz Wide, ~3.0 kHz peak) / 28 (12.5 kHz Narrow, ~1.8 kHz peak, zero limiter clip)
-	return sm->view.ch.bw == RADIO_BW_25K ? 46u : 28u;
+	(void)sm;
+	uint8_t lv = fm_sig_cfg()->mdc_tx_level;
+	return (lv >= 20u && lv <= 90u) ? lv : 55u;
 }
 
 static size_t fmsig_mdc_pcm_cb(int16_t *out, size_t max, int16_t amp, void *ctx)

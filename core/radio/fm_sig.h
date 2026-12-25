@@ -129,6 +129,7 @@ typedef struct {
 	uint16_t mdc_ptt_pause_ms;	// hold-off pause after BOT PTT ID before voice opens (0..1000 ms, default 0)
 	uint8_t  mdc_auto_reset_s;	// auto-clear RX MDC ID/status after N s (0=Manual, 5..60, default 10)
 	bool     mdc_sidetone;		// local sidetone chirp when MDC burst completes (default true)
+	uint8_t  mdc_tx_level;		// FM TX deviation level (20..90, default 55)
 
 	// Radio-wide Quick Call II settings
 	uint8_t  qcii_fmt;		// QCII_FMT_*

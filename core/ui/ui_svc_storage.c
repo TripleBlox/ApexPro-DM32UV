@@ -203,8 +203,9 @@ void ui_svc_apx_kv_load(void *ui_state_ptr)
 			uint16_t pause      = kv_le16(&buf[8]);
 			c->mdc_pretime_ms   = pre <= 1000u ? pre : 250u;
 			c->mdc_ptt_pause_ms = pause <= 1000u ? pause : 0u;
-			c->mdc_bitsync_bits = (buf[10] >= 24u && buf[10] <= 80u) ? buf[10] : 40u;
+			c->mdc_bitsync_bits = (buf[10] >= 24u && buf[10] <= 80u) ? buf[10] : 56u;
 			c->mdc_auto_reset_s = buf[11] <= 60u ? buf[11] : 10u;
+			c->mdc_tx_level     = (buf[12] >= 20u && buf[12] <= 90u) ? buf[12] : 55u;
 		}
 	}
 	if (codeplug_kv_get(CODEPLUG_KEY_APX_QCII, buf, 18) >= 18) {
@@ -307,6 +308,7 @@ void ui_svc_apx_kv_save_sig(void)
 	kv_put_le16(&mdc[8], c->mdc_ptt_pause_ms);
 	mdc[10] = c->mdc_bitsync_bits;
 	mdc[11] = c->mdc_auto_reset_s;
+	mdc[12] = c->mdc_tx_level;
 	codeplug_kv_set(CODEPLUG_KEY_APX_MDC, mdc, 16);
 
 	uint8_t qcii[18] = { 0 };

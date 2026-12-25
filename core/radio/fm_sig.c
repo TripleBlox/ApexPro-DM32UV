@@ -57,6 +57,8 @@ void fm_sig_init(void)
 		g_cfg.mdc_ptt_pause_ms = 0u;
 	if (g_cfg.mdc_auto_reset_s > 60u)
 		g_cfg.mdc_auto_reset_s = 10u;
+	if (g_cfg.mdc_tx_level < 20u || g_cfg.mdc_tx_level > 90u)
+		g_cfg.mdc_tx_level = 55u;
 	if (g_cfg.qcii_a_ms == 0)
 		g_cfg.qcii_a_ms = 1000u;
 	if (g_cfg.qcii_b_ms == 0)
