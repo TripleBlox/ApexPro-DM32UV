@@ -7368,6 +7368,10 @@ static void fmsig_req_mdc(radio_sm_t *sm, int32_t packed, uint32_t now_ms)
 		pkt.op2  = (arg == MDC_ARG_SELCALL) ? 0x80u : 0x83u;
 		pkt.arg2 = (arg == MDC_ARG_SELCALL) ? 0x00u : 0x0Du;
 		pkt.id2  = fm_sig_cfg()->mdc_own_id;
+		if (arg != MDC_ARG_SELCALL) {
+			sm->fmsig_ca_target = id;
+			sm->fmsig_ca_ms = now_ms ? now_ms : 1u;
+		}
 	}
 	fm_sig_mdc_tx_start(&sm->fmsig_mdc_tx, &pkt);
 	if (!sm->fmsig_mdc_tx.active)
@@ -7540,7 +7544,9 @@ static void fmsig_rx_poll(radio_sm_t *sm, uint32_t now_ms)
 	    (int32_t)(now_ms - sm->fmsig_ack_due_ms) >= 0) {
 		sm->fmsig_ack_due_ms = 0u;
 		fm_sig_cfg_t *c = fm_sig_cfg();
-		int32_t packed = (int32_t)(((uint32_t)MDC_OP_ACK << 24) | (uint32_t)c->mdc_own_id);
+		uint16_t ack_id = sm->fmsig_ack_id != 0u ? sm->fmsig_ack_id : c->mdc_own_id;
+		sm->fmsig_ack_id = 0u;
+		int32_t packed = (int32_t)(((uint32_t)MDC_OP_ACK << 24) | (uint32_t)ack_id);
 		fmsig_req_mdc(sm, packed, now_ms);
 		if (sm->fmsig_phase != FMSIG_OFF)
 			return;
@@ -7577,14 +7583,31 @@ static void fmsig_rx_poll(radio_sm_t *sm, uint32_t now_ms)
 			mdc_pkt_t pkt;
 			if (fm_sig_mdc_rx_block(&sm->fmsig_mdc_rx, fmsig_rx_buf, k, now_ms, &pkt)) {
 				uint16_t disp_id = (pkt.is_double && pkt.id2 != 0u) ? pkt.id2 : pkt.id;
+				// Recognize Motorola Call Alert ACK (returning 0x35 from the unit we just paged, or ACK arg/op2)
+				bool is_ca_ack = (pkt.op == MDC_OP_CALL_ALERT && pkt.arg != MDC_ARG_SELCALL) &&
+					(pkt.arg == 0x83u || pkt.op2 == 0xA0u || pkt.op2 == 0x20u ||
+					 (sm->fmsig_ca_ms != 0u && (uint32_t)(now_ms - sm->fmsig_ca_ms) < 6000u &&
+					  (disp_id == sm->fmsig_ca_target || pkt.id == sm->fmsig_ca_target)));
+				if (is_ca_ack) {
+					sm->fmsig_ca_ms = 0u;
+					pkt.op  = MDC_OP_ACK;
+					pkt.arg = 0x89u;	// tag as Call Alert ACK
+				}
 				fm_sig_rx_record(pkt.op, pkt.arg, disp_id, now_ms);
 				if (pkt.op == MDC_OP_STUN && pkt.id == c->mdc_own_id)
 					c->mdc_stunned = (pkt.arg != MDC_ARG_REVIVE);
 				if (pkt.op == MDC_OP_ACK && pkt.id == c->mdc_own_id)
 					fm_sig_mdc_emg_ack_note(pkt.id);
-				if (c->mdc_respond && pkt.id == c->mdc_own_id &&
-				    (pkt.op == MDC_OP_RADIO_CHK || pkt.op == MDC_OP_CALL_ALERT)) {
-					sm->fmsig_ack_due_ms = now_ms + 500u;
+				if (c->mdc_respond) {
+					if (pkt.op == MDC_OP_EMG && (pkt.arg & 0x80u) && pkt.id != c->mdc_own_id) {
+						sm->fmsig_ack_due_ms = now_ms + 500u;
+						sm->fmsig_ack_id     = pkt.id;	// Emergency ACK echoes sender's unit ID
+					} else if (pkt.id == c->mdc_own_id &&
+						   (pkt.op == MDC_OP_RADIO_CHK ||
+						    (pkt.op == MDC_OP_CALL_ALERT && pkt.arg == MDC_ARG_CALL_ALRT))) {
+						sm->fmsig_ack_due_ms = now_ms + 500u;
+						sm->fmsig_ack_id     = c->mdc_own_id;
+					}
 				}
 				fm_sig_post_ui_ev(FM_SIG_UI_MDC_RX, pkt.op, pkt.arg, disp_id, 0);
 			}
@@ -8222,7 +8245,24 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 #else
 	uint8_t pre = 0;
 #endif
-	if (pre == 0 && !sm->view.ch.no_beep && permit_local(sm)) {
+	// V3.21: LA County Fire (LACoFD) Motorola APX BOT sidetone chirp when MDC BOT + Sidetone is ON
+	const fm_sig_cfg_t *fsc_bot = fm_sig_cfg();
+	bool mdc_bot_side = (sm->view.ch.mode == RADIO_MODE_FM && fmsig_mdc_ptt_on() &&
+			     (fsc_bot->mdc_ptt_id == MDC_PTT_PRE || fsc_bot->mdc_ptt_id == MDC_PTT_BOTH) &&
+			     fsc_bot->mdc_sidetone && !sm->view.ch.no_beep && sm->set.beep_level > 0u);
+	if (pre == 0 && mdc_bot_side) {
+#if CONFIG_BEEP
+		static const beep_seg_t lacofd_bot[] = {
+			{ 1400, 22 }, { 0, 14 }, { 1400, 22 }, { 0, 14 }, { 1800, 32 }
+		};
+		beep_play_custom(lacofd_bot, 5, beep_level_now(sm), beep_shared_now());
+		uint32_t t0 = hal_millis();
+		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 220u) {
+			beep_service(false, hal_millis());
+			hal_delay_ms(5);
+		}
+#endif
+	} else if (pre == 0 && !sm->view.ch.no_beep && permit_local(sm)) {
 		permit_play(sm, BEEP_TX_PERMIT_SHORT);
 		uint32_t t0 = hal_millis();
 		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 350u) {

@@ -686,6 +686,9 @@ typedef struct {
 	bool fmsig_rx_on;		// true while board.afsk->rx_start() is owned by FM signaling
 	uint32_t fmsig_ms;		// phase start timestamp
 	uint32_t fmsig_ack_due_ms;	// delayed Auto-ACK timestamp (0 = none)
+	uint16_t fmsig_ack_id;		// unit ID to place in Auto-ACK (sender ID for Emergency, own ID for Check/Alert)
+	uint16_t fmsig_ca_target;	// last Call Alert target ID sent (to recognize returning Call Alert ACK)
+	uint32_t fmsig_ca_ms;		// timestamp of last Call Alert TX
 	uint16_t fmsig_qcii_hz_a;	// QCII hardware tone A Hz
 	uint16_t fmsig_qcii_hz_b;	// QCII hardware tone B Hz (0 = long tone)
 	uint16_t fmsig_qcii_a_ms;	// QCII tone A duration ms

@@ -472,6 +472,8 @@ def decode_image(raw_bytes):
             "theme": int(theme) & 3,
             "brightness": int(bri),
             "low_batt_pct": int(lowb),
+            "hide_freq": bool(kv[KEY_APX_UI][5] & 0x01) if len(kv[KEY_APX_UI]) >= 6 else False,
+            "lone_worker_min": int(kv[KEY_APX_UI][6]) if len(kv[KEY_APX_UI]) >= 7 and kv[KEY_APX_UI][6] <= 60 else 0,
         })
     if KEY_APX_AUDIO in kv and len(kv[KEY_APX_AUDIO]) >= 5:
         rp, f, mv, mg, tv = struct.unpack_from("<BBBBB", kv[KEY_APX_AUDIO], 0)
@@ -500,15 +502,26 @@ def decode_image(raw_bytes):
     if KEY_APX_MDC in kv and len(kv[KEY_APX_MDC]) >= 6:
         own_id, fms, ptt, f, emg = struct.unpack_from("<HBBBB", kv[KEY_APX_MDC], 0)
         own_id = max(1, min(9999, int(own_id)))
-        m["apx_mdc"].update({
+        mdc_d = {
             "own_id": f"{own_id:04d}",
             "fm_sig_mode": int(fms) & 3,
             "ptt_id": int(ptt) & 3,
             "rx_decode": bool(f & 0x01),
             "dos_mute": bool(f & 0x02),
             "respond": bool(f & 0x04),
+            "sidetone": bool(f & 0x08) if len(kv[KEY_APX_MDC]) >= 14 else True,
             "emg_mode": min(2, int(emg)),
-        })
+        }
+        if len(kv[KEY_APX_MDC]) >= 14:
+            pre, pause, bs, ar, txl = struct.unpack_from("<HHBBB", kv[KEY_APX_MDC], 6)
+            mdc_d.update({
+                "pretime_ms": pre if pre <= 1000 else 250,
+                "ptt_pause_ms": pause if pause <= 1000 else 0,
+                "bitsync_bits": bs if 24 <= bs <= 80 else 56,
+                "auto_reset_s": ar if ar <= 60 else 10,
+                "tx_level": txl if 20 <= txl <= 90 else 55,
+            })
+        m["apx_mdc"].update(mdc_d)
     if KEY_APX_QCII in kv and len(kv[KEY_APX_QCII]) >= 18:
         fmt, rxm, rst, _r, ams, gms, bms, lms, rxa, rxb, rxg = struct.unpack_from("<BBBBHHHHHHH", kv[KEY_APX_QCII], 0)
         m["apx_qcii"].update({
@@ -709,7 +722,9 @@ def encode_image(model, base_bytes=None):
         int(u.get("theme", 0)) & 3,
         max(10, min(100, int(u.get("brightness", 80)))),
         max(0, min(90, int(u.get("low_batt_pct", 20)))),
-        0, 0, 0,
+        0x01 if u.get("hide_freq") else 0,
+        max(0, min(60, int(u.get("lone_worker_min", 0)))),
+        0,
     )
 
     # DM32-APX Audio (0x0F02)
@@ -751,15 +766,21 @@ def encode_image(model, base_bytes=None):
         (0x01 if mdc.get("rx_decode", True) else 0)
         | (0x02 if mdc.get("dos_mute", True) else 0)
         | (0x04 if mdc.get("respond", True) else 0)
+        | (0x08 if mdc.get("sidetone", True) else 0)
     )
     kv[KEY_APX_MDC] = struct.pack(
-        "<HBBBBBB",
+        "<HBBBBHHBBBBBB",
         own_id,
         int(mdc.get("fm_sig_mode", 0)) & 3,
         int(mdc.get("ptt_id", 0)) & 3,
         mdcf,
         max(0, min(2, int(mdc.get("emg_mode", 0)))),
-        0, 0,
+        max(0, min(1000, int(mdc.get("pretime_ms", 250)))),
+        max(0, min(1000, int(mdc.get("ptt_pause_ms", 0)))),
+        max(24, min(80, int(mdc.get("bitsync_bits", 56)))),
+        max(0, min(60, int(mdc.get("auto_reset_s", 10)))),
+        max(20, min(90, int(mdc.get("tx_level", 55)))),
+        0, 0, 0,
     )
 
     # DM32-APX QCII (0x0F05)

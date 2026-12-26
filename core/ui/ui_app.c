@@ -660,9 +660,31 @@ static const char *name_mark;
 static uint32_t gps_lost_repop_ms;
 static bool gps_lost_dismissed;
 static bool ca_beep_silenced;	// V3.3: any keypad press silences Call Alert / QCII repeat beeps; OK/Back hides banner
+static uint32_t banner_snooze_until;	// V3.21: pressing Back on alert/emergency suppresses banners for 30 s
+static uint32_t lw_last_ms;		// V3.21: Lone Worker last activity timestamp
+static uint32_t lw_beep_ms;		// V3.21: Lone Worker warning beep cadence
+
+static bool console_open_now(void)
+{
+	return stack[sp].scr == SCR_DISP_MDC || stack[sp].scr == SCR_DISP_QCII;
+}
+
+static bool banners_suppressed(void)
+{
+	if (console_open_now())
+		return true;
+	if (banner_snooze_until != 0u && (int32_t)(now - banner_snooze_until) < 0)
+		return true;
+	return false;
+}
 
 static void banner(uint8_t kind, bool warn, uint32_t id, const char *title, const char *text)
 {
+	if (console_open_now())
+		return;
+	if (banner_snooze_until != 0u && (int32_t)(now - banner_snooze_until) < 0 &&
+	    (kind == UI_BANNER_CALL_ALERT || kind == UI_BANNER_PRIVATE || kind == UI_BANNER_MESSAGE))
+		return;
 	ui_banner_t *b = &ui_st.banner;
 	uintptr_t at = (uintptr_t)name_mark - (uintptr_t)title;
 	b->name_at = name_mark != NULL && at < strlen(title) ? (uint8_t)at : 0;
@@ -747,6 +769,8 @@ static void handle_event(const ui_event_t *ev)
 		}
 		break;
 	case UI_EV_CALL_ALERT: {
+		if (banners_suppressed())
+			break;
 		char who[48];
 		sbuf_t wb;
 		sb_init(&wb, who, sizeof who);
@@ -762,6 +786,8 @@ static void handle_event(const ui_event_t *ev)
 		break;
 	}
 	case UI_EV_QCII_PAGE: {
+		if (banners_suppressed())
+			break;
 		// V3.3: QCII Page received -> green Call Alert banner + repeating Call Alert beep until keypress;
 		// banner stays visible until OK or Back is pressed
 		uint16_t ta = (uint16_t)(ev->id & 0xFFFFu);
@@ -799,14 +825,18 @@ static void handle_event(const ui_event_t *ev)
 		ui_st.mdc_rx_id    = (uint16_t)ev->id;
 		str_copy(ui_st.mdc_rx_name, sizeof ui_st.mdc_rx_name, nm);
 		ui_st.mdc_rx_until = now + hold_ms;
-		if (op == MDC_OP_CALL_ALERT && arg == MDC_ARG_SELCALL) {
+		if (op == MDC_OP_ACK && arg == 0x89u) {
+			if (!console_open_now())
+				ui_toast("Call Alert ACK");
+			ui_svc_beep(UI_BEEP_MESSAGE);
+		} else if (!banners_suppressed() && op == MDC_OP_CALL_ALERT && arg == MDC_ARG_SELCALL) {
 			ui_st.mdc_banner_kind  = 1;
 			ui_st.mdc_banner_id    = (uint16_t)ev->id;
 			str_copy(ui_st.mdc_banner_name, sizeof ui_st.mdc_banner_name, nm);
 			ui_st.mdc_banner_until = now + hold_ms;
 			ui_svc_beep(UI_BEEP_MESSAGE);
 			vibrate(UI_VIBE_CALL);
-		} else if (op == MDC_OP_CALL_ALERT) {
+		} else if (!banners_suppressed() && op == MDC_OP_CALL_ALERT) {
 			char who[48];
 			sbuf_t wb;
 			sb_init(&wb, who, sizeof who);
@@ -862,10 +892,10 @@ static void handle_event(const ui_event_t *ev)
 	case UI_EV_EMERGENCY:
 		emerg_id = ev->id;
 		strcpy(emerg_name, ev->name);
-		if (stack[sp].scr == SCR_DISP_MDC) {
-			// When MDC Console is open, display emergency on the console screen instead of DMR popup
+		if (console_open_now()) {
+			// When MDC or QCII Console is open, display emergency on the console screen instead of popup
 			fm_sig_rx_record(MDC_OP_EMG, 0x80u, (uint16_t)(ev->id & 0xFFFFu), now);
-		} else if (stack[sp].scr != SCR_EMERGENCY) {
+		} else if (!banners_suppressed() && stack[sp].scr != SCR_EMERGENCY) {
 			ui_push(SCR_EMERGENCY, 0);
 		}
 		wake_req = true;
@@ -2095,10 +2125,19 @@ bool ui_emergency_key(const input_event_t *ev)
 {
 	if (ev->gesture != GESTURE_PRESS)
 		return false;
-	if (ev->action == ACT_SELECT || ev->action == ACT_BACK) {
+	if (ev->action == ACT_SELECT) {
+		if (view != NULL && view->ch.mode == RADIO_MODE_FM && emerg_id > 0u && emerg_id <= 9999u)
+			ui_svc_fm_sig_send_mdc(MDC_OP_ACK, 0x00u, (uint16_t)emerg_id);
 		ui_svc_emergency_dismiss();
 		ui_pop();
-		ui_toast(TR(EMERG_TOAST_ACKNOWLEDGED, "Emergency acknowledged"));
+		ui_toast("Emergency ACK sent");
+		return true;
+	}
+	if (ev->action == ACT_BACK) {
+		banner_snooze_until = now + 30000u;
+		ui_svc_emergency_dismiss();
+		ui_pop();
+		ui_toast("Alerts hidden 30s");
 		return true;
 	}
 	if (ev->action == ACT_CONTEXT) {
@@ -2544,6 +2583,13 @@ void ui_app_key(const input_event_t *ev)
 	dirty = true;
 	last_key_ms = now;
 	last_use_ms = now;
+	lw_last_ms = now;
+	if (ui_st.lone_worker_warn) {
+		ui_st.lone_worker_warn = false;
+		if (ui_st.banner.kind == UI_BANNER_INFO && strcmp(ui_st.banner.title, "Lone Worker") == 0)
+			ui_st.banner.kind = UI_BANNER_NONE;
+		dirty = true;
+	}
 	off_warned = false;
 	// Any keypad press silences Call Alert / QCII repeating beep cycles (banner remains until OK or Back)
 	if (ui_st.banner.kind == UI_BANNER_CALL_ALERT && ev->gesture == GESTURE_PRESS)
@@ -2654,12 +2700,24 @@ void ui_app_key(const input_event_t *ev)
 		// Regardless of customization, OK/Back always acknowledges/hides any active banner or emergency popup
 		if (ev->gesture == GESTURE_PRESS && (ev->action == ACT_SELECT || ev->action == ACT_BACK)) {
 			if (stack[sp].scr == SCR_EMERGENCY) {
-				ui_svc_emergency_dismiss();
-				ui_pop();
-				ui_toast(TR(EMERG_TOAST_ACKNOWLEDGED, "Emergency acknowledged"));
+				if (ev->action == ACT_SELECT) {
+					if (view != NULL && view->ch.mode == RADIO_MODE_FM && emerg_id > 0u && emerg_id <= 9999u)
+						ui_svc_fm_sig_send_mdc(MDC_OP_ACK, 0x00u, (uint16_t)emerg_id);
+					ui_svc_emergency_dismiss();
+					ui_pop();
+					ui_toast("Emergency ACK sent");
+				} else {
+					banner_snooze_until = now + 30000u;
+					ui_svc_emergency_dismiss();
+					ui_pop();
+					ui_toast("Alerts hidden 30s");
+				}
 				return;
 			}
 			if (ui_st.banner.kind != UI_BANNER_NONE) {
+				if (ev->action == ACT_BACK &&
+				    (ui_st.banner.kind == UI_BANNER_CALL_ALERT || ui_st.banner.kind == UI_BANNER_PRIVATE))
+					banner_snooze_until = now + 30000u;
 				if (ui_st.banner.kind == UI_BANNER_GPS_LOST) {
 					if (ev->action == ACT_SELECT)
 						gps_lost_dismissed = true;
@@ -3366,6 +3424,34 @@ __attribute__((noinline)) bool ui_app_tick(const radio_view_t *v, uint32_t now_m
 		priv_rx_id = 0;
 	}
 #endif
+	// V3.21: Lone Worker Timer (Settings > Talk & Listen > Emergency > Lone Worker)
+	if (ui_st.lone_worker_min > 0u && !ui_svc_emergency_active()) {
+		if (lw_last_ms == 0u || v->state == RS_TX)
+			lw_last_ms = now ? now : 1u;
+		uint32_t limit_ms = (uint32_t)ui_st.lone_worker_min * 60000u;
+		uint32_t warn_ms  = limit_ms > 30000u ? limit_ms - 30000u : 0u;
+		uint32_t idle_ms  = (uint32_t)(now - lw_last_ms);
+		if (idle_ms >= limit_ms) {
+			ui_st.lone_worker_warn = false;
+			lw_last_ms = now ? now : 1u;
+			ui_svc_emergency(true);
+		} else if (idle_ms >= warn_ms) {
+			if (!ui_st.lone_worker_warn) {
+				ui_st.lone_worker_warn = true;
+				banner(UI_BANNER_INFO, true, 0, "Lone Worker", "Press any key!");
+				ui_svc_beep(UI_BEEP_ERROR);
+				lw_beep_ms = now;
+				wake_req = true;
+			} else if ((uint32_t)(now - lw_beep_ms) >= 5000u) {
+				if (v->state == RS_IDLE)
+					ui_svc_beep(UI_BEEP_ERROR);
+				lw_beep_ms = now;
+			}
+		}
+	} else {
+		ui_st.lone_worker_warn = false;
+		lw_last_ms = now;
+	}
 	// Sticky call alert / QCII page: repeat tone every 5 s until any keypad press; LED blinks until banner dismissed
 	static uint32_t ca_repeat_ms;
 	ui_svc_call_alert_led(ui_st.banner.kind == UI_BANNER_CALL_ALERT);

@@ -168,6 +168,8 @@ typedef struct {
 	bool ind_icon_bar;	// V3.2 Settings > Display > RX/TX indicators > Icon bar (red TX / green RX top bar)
 	bool ind_titles;	// V3.2 Settings > Display > RX/TX indicators > Titles (red TX / green RX channel name)
 	bool hide_freq;		// V3.9 Settings > Display > Show Frequency (false = On, true = Off)
+	uint8_t lone_worker_min; // V3.21 Settings > Talk & Listen > Emergency > Lone Worker (0=Off, 5, 15, 30, 60 min)
+	bool lone_worker_warn;	// V3.21 true during final 30 s Lone Worker warning countdown
 	uint8_t mdc_banner_kind; // V3.2/V3.9 MDC1200 banner: 0=none, 1=SelCall(green), 2=Call Alert, 3=Emergency
 	uint16_t mdc_banner_id;	// V3.2 MDC1200 banner 4-digit ID
 	char mdc_banner_name[20]; // V3.9 Resolved contact name for MDC1200 banner

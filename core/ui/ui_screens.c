@@ -3268,13 +3268,17 @@ static void draw_activity(const radio_view_t *v, const ui_state_t *s)
 		break;
 	default:
 		if (ui_apx_portrait() && ui_svc_emergency_active() && !ui_svc_emergency_silent()) {
-			// Emergency TX active while idle: hide last caller and keep red-orange EMERGENCY banner up
-			int by = L->chips_y + L->small->h + 6, bh = 36;
-			gfx_fill(0, by, w, bh, ui_col.warn);
-			const char *ew = TR(EMERG_STATE_EMERGENCY, "EMERGENCY");
-			gfx_text(L->medium, (w - gfx_text_width(L->medium, ew)) / 2,
-				by + (bh - L->medium->h) / 2, ew, ui_col.pill_dark_fg);
-			break;
+			// V3.21: Alternate orange EMERGENCY banner with Last Heard / incoming MDC caller every 2 s (no overlap)
+			bool has_caller = (s->mdc_rx_id != 0u && s->mdc_rx_until != 0u && (int32_t)(s->now_ms - s->mdc_rx_until) < 0) ||
+					  (v->ch.mode == RADIO_MODE_DMR && v->dmr.last.src != 0u);
+			if (!has_caller || (((s->now_ms / 2000u) & 1u) == 0u)) {
+				int by = L->chips_y + L->small->h + 6, bh = 36;
+				gfx_fill(0, by, w, bh, ui_col.warn);
+				const char *ew = TR(EMERG_STATE_EMERGENCY, "EMERGENCY");
+				gfx_text(L->medium, (w - gfx_text_width(L->medium, ew)) / 2,
+					by + (bh - L->medium->h) / 2, ew, ui_col.pill_dark_fg);
+				break;
+			}
 		}
 		if (ui_apx_portrait() && s->banner.kind == UI_BANNER_NONE && !s->no_battery &&
 		    s->battery_pct <= (s->low_batt_pct ? s->low_batt_pct : 15)) {
@@ -3439,11 +3443,15 @@ static void draw_home_large(const radio_view_t *v, const ui_state_t *s)
 		gfx_text(cf, (w - gfx_text_width(cf, fit)) / 2, L->channel_y, fit, tx ? ui_col.tx : ui_col.fg);
 		draw_talk(v, s);
 		if (ui_svc_emergency_active() && !ui_svc_emergency_silent() && v->state == RS_IDLE) {
-			int by = L->chips_y + L->small->h + 6, bh = 36;
-			gfx_fill(0, by, w, bh, ui_col.warn);
-			const char *ew = TR(EMERG_STATE_EMERGENCY, "EMERGENCY");
-			gfx_text(L->medium, (w - gfx_text_width(L->medium, ew)) / 2,
-				by + (bh - L->medium->h) / 2, ew, ui_col.pill_dark_fg);
+			bool has_caller = (s->mdc_rx_id != 0u && s->mdc_rx_until != 0u && (int32_t)(s->now_ms - s->mdc_rx_until) < 0) ||
+					  (v->ch.mode == RADIO_MODE_DMR && v->dmr.last.src != 0u);
+			if (!has_caller || (((s->now_ms / 2000u) & 1u) == 0u)) {
+				int by = L->chips_y + L->small->h + 6, bh = 36;
+				gfx_fill(0, by, w, bh, ui_col.warn);
+				const char *ew = TR(EMERG_STATE_EMERGENCY, "EMERGENCY");
+				gfx_text(L->medium, (w - gfx_text_width(L->medium, ew)) / 2,
+					by + (bh - L->medium->h) / 2, ew, ui_col.pill_dark_fg);
+			}
 		}
 		return;
 	}

@@ -162,6 +162,7 @@ void ui_svc_apx_kv_load(void *ui_state_ptr)
 			s->dt_tz_offset   = (int8_t)buf[1];
 			if (buf[4] <= 90u) s->low_batt_pct = buf[4];
 			if (ui_n >= 6) s->hide_freq = (buf[5] & 0x01u) != 0;
+			if (ui_n >= 7 && buf[6] <= 60u) s->lone_worker_min = buf[6];
 		}
 	}
 	if (s != NULL && codeplug_kv_get(CODEPLUG_KEY_APX_AUDIO, buf, 8) >= 5) {
@@ -268,6 +269,7 @@ void ui_svc_apx_kv_save_all(const void *ui_state_ptr)
 	ui[3] = SETTINGS_FIELD(brightness);
 	ui[4] = s->low_batt_pct <= 90u ? s->low_batt_pct : 0u;
 	ui[5] = s->hide_freq ? 0x01u : 0u;
+	ui[6] = s->lone_worker_min <= 60u ? s->lone_worker_min : 0u;
 	codeplug_kv_set(CODEPLUG_KEY_APX_UI, ui, 8);
 
 	uint8_t aud[8] = { 0 };

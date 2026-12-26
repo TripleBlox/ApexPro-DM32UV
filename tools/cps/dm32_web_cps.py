@@ -339,6 +339,14 @@ def settings_to_csv(model):
         ("MDC1200 DOS Mute", _bool_str(m.get("dos_mute", True)), "MDC1200 | On / Off"),
         ("MDC1200 Emergency", _MDCEMG[min(2, int(m.get("emg_mode", 0)))], "MDC1200 | Off, Audible, Silent"),
         ("MDC1200 Auto-ACK", _bool_str(m.get("respond", True)), "MDC1200 | On / Off"),
+        ("MDC1200 Sidetone", _bool_str(m.get("sidetone", True)), "MDC1200 | On / Off (LACoFD APX BOT chirp)"),
+        ("MDC1200 TX Pretime ms", m.get("pretime_ms", 250), "MDC1200 | 0-1000 ms (default 250)"),
+        ("MDC1200 Bit Sync bits", m.get("bitsync_bits", 56), "MDC1200 | 24-80 bits (default 56)"),
+        ("MDC1200 PTT Pause ms", m.get("ptt_pause_ms", 0), "MDC1200 | 0-1000 ms (default 0)"),
+        ("MDC1200 Auto Reset s", m.get("auto_reset_s", 10), "MDC1200 | 0=Manual, 5-60 s (default 10)"),
+        ("MDC1200 TX Level", m.get("tx_level", 55), "MDC1200 | 20-90 (default 55)"),
+        ("Show Frequency", _bool_str(not u.get("hide_freq", False)), "Display | On / Off"),
+        ("Lone Worker min", u.get("lone_worker_min", 0), "Emergency | 0=Off, 5, 15, 30, 60 min"),
         # Quick Call II
         ("QCII Format", _QCIIFMT[min(2, int(q.get("fmt", 0)))], "QCII | 1+3s (Moto), 0.4+0.8s (Fast), Long Tone"),
         ("QCII Tone A ms", q.get("a_ms", 1000), "QCII | milliseconds (default 1000)"),
@@ -439,6 +447,14 @@ def apply_settings_csv(model, text):
         elif k == "mdc1200 dos mute": m["dos_mute"] = _parse_bool(v, True)
         elif k == "mdc1200 emergency": m["emg_mode"] = _parse_enum(v, _MDCEMG, 0)
         elif k == "mdc1200 auto-ack": m["respond"] = _parse_bool(v, True)
+        elif k == "mdc1200 sidetone": m["sidetone"] = _parse_bool(v, True)
+        elif k == "mdc1200 tx pretime ms": m["pretime_ms"] = max(0, min(1000, int(float(v or 250))))
+        elif k == "mdc1200 bit sync bits": m["bitsync_bits"] = max(24, min(80, int(float(v or 56))))
+        elif k == "mdc1200 ptt pause ms": m["ptt_pause_ms"] = max(0, min(1000, int(float(v or 0))))
+        elif k == "mdc1200 auto reset s": m["auto_reset_s"] = max(0, min(60, int(float(v or 10))))
+        elif k == "mdc1200 tx level": m["tx_level"] = max(20, min(90, int(float(v or 55))))
+        elif k == "show frequency": u["hide_freq"] = not _parse_bool(v, True)
+        elif k == "lone worker min": u["lone_worker_min"] = max(0, min(60, int(float(v or 0))))
         # QCII
         elif k == "qcii format": q["fmt"] = _parse_enum(v, _QCIIFMT, 0)
         elif k == "qcii tone a ms": q["a_ms"] = max(100, min(10000, int(float(v or 1000))))

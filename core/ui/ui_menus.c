@@ -5830,7 +5830,7 @@ static const char *about_text(void)
 	sb_str(&b, TR(ABOUT_BODY_BUILD, "Build: "));
 	sb_str(&b, RFOUNDRY_GIT);
 	// Top line: DM32-APX custom firmware version
-	sb_str(&b, "DM32-APX V3.20\n");
+	sb_str(&b, "DM32-APX V3.21\n");
 	// the commit's date (UTC; a dirty build's: the build's), which the web editor's update notice compares with a
 	// release's
 	if (RFOUNDRY_GIT_DATE[0] != '\0') {
@@ -9900,7 +9900,7 @@ static void set_emg_enter(void)
 	if (es.hot_mic_s >= 5u && es.hot_mic_s <= 30u)
 		emg_saved_hot_s = es.hot_mic_s;
 }
-static uint16_t set_emg_count(void) { return 5; }
+static uint16_t set_emg_count(void) { return 6; }
 static void set_emg_item(uint16_t i, ui_item_t *it)
 {
 	dmr_emergency_settings_t es;
@@ -9930,9 +9930,18 @@ static void set_emg_item(uint16_t i, ui_item_t *it)
 		str_copy(it->label, sizeof it->label, "Alarm retries");
 		sb_u32(&b, es.alarm_tries ? es.alarm_tries : 3u, 1);
 		break;
-	default:
+	case 4:
 		str_copy(it->label, sizeof it->label, "RX alert tone");
 		sb_str(&b, es.rx_tone ? "On" : "Off");
+		break;
+	default:
+		str_copy(it->label, sizeof it->label, "Lone worker");
+		if (ui_st.lone_worker_min == 0u) {
+			sb_str(&b, "Off");
+		} else {
+			sb_u32(&b, ui_st.lone_worker_min, 1);
+			sb_str(&b, " min");
+		}
 		break;
 	}
 	if (ui_st.menu_large) {
@@ -9992,9 +10001,19 @@ static void set_emg_step(uint16_t i, int dir)
 		es.alarm_tries = (uint8_t)v;
 		break;
 	}
-	default:
+	case 4:
 		es.rx_tone = !es.rx_tone;
 		break;
+	default: {
+		static const uint8_t lw_opts[5] = { 0u, 5u, 15u, 30u, 60u };
+		int cur = 0;
+		for (int k = 0; k < 5; k++)
+			if (lw_opts[k] == ui_st.lone_worker_min) { cur = k; break; }
+		int nxt = (cur + (dir >= 0 ? 1 : 4)) % 5;
+		ui_st.lone_worker_min = lw_opts[nxt];
+		apx_save_prefs();
+		break;
+	}
 	}
 	dmr_emergency_set_settings(&es);
 	ui_dirty();

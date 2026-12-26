@@ -907,7 +907,7 @@ const char *fm_sig_mdc_op_name(uint8_t op, uint8_t arg)
 	switch (op) {
 	case MDC_OP_EMG:        return (arg & 0x80u) ? "Emergency" : "Emg Cancel";
 	case MDC_OP_PTT_ID:     return (arg & 0x80u) ? "PTT ID (Pre)" : "PTT ID (Post)";
-	case MDC_OP_ACK:        return "ACK";
+	case MDC_OP_ACK:        return (arg == 0x89u) ? "Call Alert ACK" : "ACK";
 	case MDC_OP_STATUS:     return "Status";
 	case MDC_OP_STUN:       return (arg == MDC_ARG_REVIVE) ? "Revive" : "Stun";
 	case MDC_OP_CALL_ALERT: return (arg == MDC_ARG_SELCALL) ? "SelCall" : "Call Alert";

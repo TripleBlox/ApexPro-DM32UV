@@ -539,7 +539,24 @@ tr.selected td{background:rgba(59,130,246,.18);}
           </div>
           <div class="toggle"><span>MDC RX Decode (Display Caller ID)</span><input type="checkbox" id="m-rx" onchange="bindSig()"></div>
           <div class="toggle"><span>MDC DOS Mute (Mute Data Chirp on RX)</span><input type="checkbox" id="m-dos" onchange="bindSig()"></div>
-          <div class="toggle"><span>Auto-ACK Radio Check &amp; Ring Call Alerts</span><input type="checkbox" id="m-ack" onchange="bindSig()"></div>
+          <div class="toggle"><span>Auto-ACK Emergency, Radio Check &amp; Call Alert</span><input type="checkbox" id="m-ack" onchange="bindSig()"></div>
+          <div class="toggle"><span>MDC Sidetone (LACoFD APX BOT Chirp)</span><input type="checkbox" id="m-side" onchange="bindSig()"></div>
+          <div class="grid2" style="margin-top:8px;">
+            <div class="field"><label>TX Pretime (ms)</label><input id="m-pre" type="number" min="0" max="1000" step="25" onchange="bindSig()"></div>
+            <div class="field"><label>Bit Sync (bits)</label><input id="m-bs" type="number" min="24" max="80" step="8" onchange="bindSig()"></div>
+            <div class="field"><label>PTT ID Pause (ms)</label><input id="m-pause" type="number" min="0" max="1000" step="25" onchange="bindSig()"></div>
+            <div class="field"><label>Auto Reset (s, 0=Manual)</label><input id="m-ar" type="number" min="0" max="60" step="5" onchange="bindSig()"></div>
+            <div class="field"><label>MDC TX Level (20–90)</label><input id="m-txl" type="number" min="20" max="90" step="5" onchange="bindSig()"></div>
+            <div class="field"><label>Lone Worker (min, 0=Off)</label>
+              <select id="u-lw" onchange="bindSig()">
+                <option value="0">Off</option>
+                <option value="5">5 min</option>
+                <option value="15">15 min</option>
+                <option value="30">30 min</option>
+                <option value="60">60 min</option>
+              </select>
+            </div>
+          </div>
         </div>
         <div class="card">
           <h3>Quick Call II (Two-Tone Paging)</h3>
@@ -747,6 +764,13 @@ function renderAll() {
   document.getElementById('m-rx').checked = !!m.rx_decode;
   document.getElementById('m-dos').checked = !!m.dos_mute;
   document.getElementById('m-ack').checked = !!m.respond;
+  document.getElementById('m-side').checked = m.sidetone !== false;
+  document.getElementById('m-pre').value = m.pretime_ms ?? 250;
+  document.getElementById('m-bs').value = m.bitsync_bits ?? 56;
+  document.getElementById('m-pause').value = m.ptt_pause_ms ?? 0;
+  document.getElementById('m-ar').value = m.auto_reset_s ?? 10;
+  document.getElementById('m-txl').value = m.tx_level ?? 55;
+  document.getElementById('u-lw').value = M.apx_ui.lone_worker_min ?? 0;
   document.getElementById('q-fmt').value = q.fmt ?? 0;
   document.getElementById('q-ams').value = q.a_ms ?? 1000;
   document.getElementById('q-gms').value = q.gap_ms ?? 0;
@@ -831,6 +855,13 @@ function bindSig(fmtChanged) {
   m.rx_decode = document.getElementById('m-rx').checked;
   m.dos_mute = document.getElementById('m-dos').checked;
   m.respond = document.getElementById('m-ack').checked;
+  m.sidetone = document.getElementById('m-side').checked;
+  m.pretime_ms = parseInt(document.getElementById('m-pre').value || '250', 10);
+  m.bitsync_bits = parseInt(document.getElementById('m-bs').value || '56', 10);
+  m.ptt_pause_ms = parseInt(document.getElementById('m-pause').value || '0', 10);
+  m.auto_reset_s = parseInt(document.getElementById('m-ar').value || '10', 10);
+  m.tx_level = parseInt(document.getElementById('m-txl').value || '55', 10);
+  M.apx_ui.lone_worker_min = parseInt(document.getElementById('u-lw').value || '0', 10);
 
   q.fmt = parseInt(document.getElementById('q-fmt').value, 10);
   if (fmtChanged) {
