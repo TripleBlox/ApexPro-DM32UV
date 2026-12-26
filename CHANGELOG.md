@@ -4,6 +4,23 @@ All notable changes to **ApexPro-DM32UV** (built on [RadioFoundry](https://githu
 
 ---
 
+## V3.23 — 2026-12-25
+- **MDC1200 Sidetone & Original Talk Permit Tones:** MDC BOT/Both sidetone (`1800 Hz 80 ms → 20 ms gap → 1200 Hz 80 ms`) now replaces any configured FM start tone; the same chirp plays on EOT completion (while EOT-only channels keep the configured start tone on key-up). Removed the forced APX triple-beep override so DMR/FM start and talk-permit tones follow RadioFoundry's original **Signaling tones** configuration.
+
+## V3.21–V3.22 — 2026-12-25
+- **Full MDC1200 TX & RX Interoperability (Verified on Motorola R7):**
+  - Exact zero-drift analytical coherent MSK modulator (`0.000°` bit-boundary phase error), Motorola `7×0x55` 56-bit leader (`0x848DBF6658` XOR sync), 40 ms clean lead-in + 60 ms silent carrier tail, and live configurable **MDC TX Level** (`20–90`, default `55`).
+  - **Emergency Auto-ACK & Manual ACK:** Receiving an MDC Emergency auto-sends Emergency ACK (`0x20/0x00` echoing sender ID) when Auto-ACK is ON; pressing **OK** on the Home Emergency popup manually sends Emergency ACK; pressing **Back** hides and snoozes all incoming alert banners for 30 seconds.
+  - **Motorola-Style MDC Emergency TX:** Displays orange `EMERGENCY` banner (alternating every 2 s with Last Heard / incoming Caller ID without overlap) and retries every 3.5 s until Emergency ACK arrives or cancelled.
+  - **Call Alert ACK Recognition & Console Suppression:** Returning Motorola Call Alert ACKs now show `"Call Alert ACK"` instead of a false incoming Call Alert, and all pop-up banners are suppressed while the MDC or QCII Console is open.
+- **Lone Worker Timer:** Added `Settings → Talk & Listen → Emergency → Lone worker` (`Off / 5 / 15 / 30 / 60 min`, persisted in RFKV) with 30 s warning prompt + auto-Emergency trigger.
+- **Web CPS Synced:** Added Bulk Channel Edit, `TX Pretime`, `Bit Sync`, `PTT Pause`, `Auto Reset`, `TX Level`, `Sidetone`, `Show Frequency`, and `Lone Worker` across the Web CPS UI, RFKV codec, and Settings CSV.
+
+## V3.12–V3.14 — 2026-12-25
+- **Home Screen Layout Polish:** Kept channel frequency visible on both DMR TX and RX (with `↑`/`↓` split indicators on non-simplex channels), pushed FM RSSI dBm down to avoid MDC caller overlap, and removed redundant `"Receiving"` text on FM RX.
+- **Keep Amp Warm Fix:** Fixed `boards/dm32/radio_dm32.c` `amp()` so `PIN_AMP_EN` stays warm after TX when Keep Amp Warm is enabled.
+- **MDC1200 Double-Packet Commands:** Added full Motorola two-block TX/RX support for Call Alert (`0x35/0x89` + `0x83/0x0D`) and SelCall (`0x35/0x80` + `0x80/0x00`), plus `MDC_OP_STUN` (`0x2B`).
+
 ## V3.10 — 2026-12-24
 - **MDC1200 TX Interop:** Switched TX bit-sync preamble to standard Motorola `0xAA` alternating NRZ (`1800 Hz` MSK, 180° phase flip per bit) so Motorola R7 coherent MSK PLLs lock cleanly; verified 6/6 opcodes (`syndrome = 0`, CRC-16 OK).
 - **MDC1200 Home RX Display:** Normal MDC PTT IDs now show **Caller Name + Caller Number** in the Home activity area (like DMR, no popup banner); SelCall shows the green RX banner; Call Alert & Emergency keep their dedicated banners.
