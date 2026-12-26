@@ -8245,19 +8245,19 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 #else
 	uint8_t pre = 0;
 #endif
-	// V3.21: LA County Fire (LACoFD) Motorola APX BOT sidetone chirp when MDC BOT + Sidetone is ON
+	// V3.22: Motorola MDC BOT sidetone chirp (1800 Hz 80ms -> 20ms gap -> 1200 Hz 80ms) when BOT + Sidetone is ON
 	const fm_sig_cfg_t *fsc_bot = fm_sig_cfg();
 	bool mdc_bot_side = (sm->view.ch.mode == RADIO_MODE_FM && fmsig_mdc_ptt_on() &&
 			     (fsc_bot->mdc_ptt_id == MDC_PTT_PRE || fsc_bot->mdc_ptt_id == MDC_PTT_BOTH) &&
 			     fsc_bot->mdc_sidetone && !sm->view.ch.no_beep && sm->set.beep_level > 0u);
 	if (pre == 0 && mdc_bot_side) {
 #if CONFIG_BEEP
-		static const beep_seg_t lacofd_bot[] = {
-			{ 1400, 22 }, { 0, 14 }, { 1400, 22 }, { 0, 14 }, { 1800, 32 }
+		static const beep_seg_t mdc_bot_tone[] = {
+			{ 1800, 80 }, { 0, 20 }, { 1200, 80 }
 		};
-		beep_play_custom(lacofd_bot, 5, beep_level_now(sm), beep_shared_now());
+		beep_play_custom(mdc_bot_tone, 3, beep_level_now(sm), beep_shared_now());
 		uint32_t t0 = hal_millis();
-		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 220u) {
+		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 260u) {
 			beep_service(false, hal_millis());
 			hal_delay_ms(5);
 		}
