@@ -7455,8 +7455,10 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			fm_unkey(sm, false, now_ms);
 #if CONFIG_BEEP
 			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
-				static const beep_seg_t mdc_ok[] = { { 910, 35 } };
-				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
+				static const beep_seg_t mdc_eot_tone[] = {
+					{ 1800, 80 }, { 0, 20 }, { 1200, 80 }
+				};
+				beep_play_custom(mdc_eot_tone, 3, beep_level_now(sm), beep_shared_now());
 			}
 #endif
 		}
@@ -7492,8 +7494,10 @@ static void fmsig_tx_poll(radio_sm_t *sm, uint32_t now_ms)
 			fm_unkey(sm, false, now_ms);
 #if CONFIG_BEEP
 			if (c->mdc_sidetone && sm->set.beep_level > 0u) {
-				static const beep_seg_t mdc_ok[] = { { 910, 35 } };
-				beep_play_custom(mdc_ok, 1, beep_level_now(sm), beep_shared_now());
+				static const beep_seg_t mdc_eot_tone[] = {
+					{ 1800, 80 }, { 0, 20 }, { 1200, 80 }
+				};
+				beep_play_custom(mdc_eot_tone, 3, beep_level_now(sm), beep_shared_now());
 			}
 #endif
 		}
@@ -8232,11 +8236,17 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		return;
 	}
 #endif
+	// V3.23: Motorola MDC BOT sidetone chirp (1800 Hz 80ms -> 20ms gap -> 1200 Hz 80ms) replaces any FM start tone
+	// when PTT ID is BOT or Both and MDC Sidetone is ON. On EOT-only, the configured FM start tone still plays.
+	const fm_sig_cfg_t *fsc_bot = fm_sig_cfg();
+	bool mdc_bot_side = (sm->view.ch.mode == RADIO_MODE_FM && fmsig_mdc_ptt_on() &&
+			     (fsc_bot->mdc_ptt_id == MDC_PTT_PRE || fsc_bot->mdc_ptt_id == MDC_PTT_BOTH) &&
+			     fsc_bot->mdc_sidetone && !sm->view.ch.no_beep && sm->set.beep_level > 0u);
 #if CONFIG_SIG_TONES
 	// The start tone on the speaker plays first on a board that can't play it while it transmits FM (fm_start_before_key)
 	uint8_t pre = sm->fm_pre_go;
 	sm->fm_pre_go = 0;
-	if (pre == 0 && fm_start_before_key(sm)) {
+	if (!mdc_bot_side && pre == 0 && fm_start_before_key(sm)) {
 		sm->fm_pre_ms = now_ms != 0 ? now_ms : 1;	// fm_prekey_poll keys once it has played
 		sig_local(sm, SIG_EV_BEGIN);
 		changed(sm);
@@ -8245,11 +8255,6 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 #else
 	uint8_t pre = 0;
 #endif
-	// V3.22: Motorola MDC BOT sidetone chirp (1800 Hz 80ms -> 20ms gap -> 1200 Hz 80ms) when BOT + Sidetone is ON
-	const fm_sig_cfg_t *fsc_bot = fm_sig_cfg();
-	bool mdc_bot_side = (sm->view.ch.mode == RADIO_MODE_FM && fmsig_mdc_ptt_on() &&
-			     (fsc_bot->mdc_ptt_id == MDC_PTT_PRE || fsc_bot->mdc_ptt_id == MDC_PTT_BOTH) &&
-			     fsc_bot->mdc_sidetone && !sm->view.ch.no_beep && sm->set.beep_level > 0u);
 	if (pre == 0 && mdc_bot_side) {
 #if CONFIG_BEEP
 		static const beep_seg_t mdc_bot_tone[] = {
@@ -8262,13 +8267,6 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 			hal_delay_ms(5);
 		}
 #endif
-	} else if (pre == 0 && !sm->view.ch.no_beep && permit_local(sm)) {
-		permit_play(sm, BEEP_TX_PERMIT_SHORT);
-		uint32_t t0 = hal_millis();
-		while (beep_busy() && (uint32_t)(hal_millis() - t0) < 350u) {
-			beep_service(false, hal_millis());
-			hal_delay_ms(5);
-		}
 	}
 	sm->view.state = RS_TX;		// speaker off, red LED on, before keying
 	sm->view.tx_auto = false;
@@ -8305,11 +8303,12 @@ static void ptt_down(radio_sm_t *sm, uint32_t now_ms)
 		side = true;	// played before keying
 	}
 #endif
-	if (!side && sig_local_on(sm, SIG_EV_BEGIN)) {
+	if (!mdc_bot_side && !side && sig_local_on(sm, SIG_EV_BEGIN)) {
 		sig_local(sm, SIG_EV_BEGIN);
 	}
 #if CONFIG_FM_TX_TONES && CONFIG_SIG_TONES
-	fm_lead_start(sm, now_ms);	// and on air
+	if (!mdc_bot_side)
+		fm_lead_start(sm, now_ms);	// and on air
 #endif
 	changed(sm);
 }

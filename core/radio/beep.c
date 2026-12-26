@@ -24,9 +24,8 @@
 // Distinct sounds (radio users tell them apart without looking, docs/ux/survey.md)
 static const beep_seg_t p_key[] = { { 910, 40 } };
 static const beep_seg_t p_error[] = { { 400, 150 } };
-// V2.10f: Classic APX 910 Hz 3-beep Talk Permit tone (60/20/30/20/70 ms = 200 ms) for all modes
-static const beep_seg_t p_permit[] = { { 910, 60 }, { 0, 20 }, { 910, 30 }, { 0, 20 }, { 910, 70 } };
-static const beep_seg_t p_permit_short[] = { { 910, 60 }, { 0, 20 }, { 910, 30 }, { 0, 20 }, { 910, 70 } };
+static const beep_seg_t p_permit[] = { { 1600, 50 }, { 0, 40 }, { 1600, 50 } };
+static const beep_seg_t p_permit_short[] = { { 1600, 80 } };	// the same pitch, once: it delays keying
 static const beep_seg_t p_deny[] = { { 300, 400 } };
 static const beep_seg_t p_call_end[] = { { 1200, 50 }, { 0, 30 }, { 900, 70 } };
 static const beep_seg_t p_tot[] = { { 1000, 100 }, { 0, 100 }, { 1000, 100 } };
